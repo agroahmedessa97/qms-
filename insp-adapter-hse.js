@@ -22,7 +22,10 @@
     'log/inc':     { code: 'HSE-INC',     label: 'سجل الحوادث والإصابات',   date: ['date', 'at', 'dt'], status: ['status', 'state'] },
     'log/trn':     { code: 'HSE-TRN',     label: 'التدريب والشهادات',       date: ['date', 'at'], due: ['next'], title: ['course', 'title'] },
     'log/drill':   { code: 'HSE-DRILL',   label: 'التدريبات والطوارئ',      date: ['date', 'at'], title: ['type', 'title'] },
-    'log/eq':      { code: 'HSE-EQ',      label: 'فحص المعدات',             date: ['date', 'at'], due: ['nx', 'next'], title: ['eqName', 'title'] },
+    /* بطاقة المعدة: name/code/last/next/place/by — تاريخ الفحص الأخير اسمه last */
+    'log/eq':      { code: 'HSE-EQ',      label: 'بطاقات المعدات',          date: ['last', 'date', 'at'], due: ['nx', 'next'], title: ['name', 'eqName', 'title'] },
+    /* سجلات الفحص نفسها: eqId/eqName/date/by/items/photos — دي اللي بتعدّ إثبات */
+    'log/eqinsp':  { code: 'HSE-EQINSP',  label: 'فحوصات المعدات',          date: ['date', 'at'], title: ['eqName', 'name'] },
     'log/ca':      { code: 'HSE-CA',      label: 'الإجراءات التصحيحية',     date: ['date', 'at'], status: ['status', 'state'] },
     'log/nm':      { code: 'HSE-NM',      label: 'عدم المطابقة',            date: ['date', 'at'], status: ['status', 'state'] },
     'log/round':   { code: 'HSE-ROUND',   label: 'جولات التفتيش',           date: ['date', 'at'] },
@@ -58,12 +61,22 @@
      الافتراضي إن الجدول ده مش شغال: لازم يتحط اسم المفتاح في strict
      (زي data({strict:['log/eq']})) عشان يشتغل، ونوع واحد في المرة. */
   var REQUIRED = {
-    'log/eq': {
+    /* سجل الفحص (log/eqinsp): التاريخ واللي فحص وبنود الفحص كلها متجاوبة */
+    'log/eqinsp': {
       label: 'فحص المعدات',
       fields: [
         { k: 'date', src: 'shape' },
         { k: 'eqName', src: 'shape', alt: ['eqId'] },
         { k: 'items', src: 'shape', rule: 'كل بنود الفحص متجاوبة' },
+        { k: 'by', src: 'shape' }
+      ]
+    },
+    /* بطاقة المعدة (log/eq): الاسم وتاريخ آخر فحص واللي فحص */
+    'log/eq': {
+      label: 'بطاقة المعدة',
+      fields: [
+        { k: 'name', src: 'shape', alt: ['eqName'] },
+        { k: 'last', src: 'shape', alt: ['date'] },
         { k: 'by', src: 'shape' }
       ]
     },
@@ -297,7 +310,9 @@
     course: 'الموضوع', type: 'النوع', person: 'الشخص', action: 'الإجراء اللي اتاخد',
     participants: 'المشاركين', report: 'نتيجة التجربة', end: 'وقت الانتهاء',
     eqName: 'اسم المعدة', eqId: 'كود المعدة',
-    kind: 'نوع الإصابة', desc: 'وصف الحادث',
+    kind: 'نوع الإصابة', desc: 'وصف الحادث', note: 'ملاحظة', place: 'المكان',
+    cap: 'القدرة أو الحمولة', cert: 'رقم الشهادة', certd: 'تاريخ انتهاء الشهادة',
+    oper: 'المشغّل المسؤول', serial: 'الرقم التسلسلي', last: 'آخر فحص', next: 'الفحص القادم',
     what: 'موضوع التحقيق', root: 'السبب الجذري', actions: 'الإجراءات'
   };
 
@@ -335,6 +350,9 @@
      وساعتها بنكتب «دور غير مسجل» بدل ما نسيب خانة فاضية تتقري كإنها دور. */
   var ROLE_LABEL = { owner: 'مالك', admin: 'مدير', editor: 'محرر', member: 'عضو' };
   function roleOf() {
+    /* CLOUD في التطبيق const على مستوى الصفحة، مش على window — فبنقراه
+       بالاسم الأول، وwindow.CLOUD احتياطي للاختبارات. */
+    try { if (typeof CLOUD !== 'undefined' && CLOUD && CLOUD.role) return String(CLOUD.role); } catch (e) {}
     try { return String((root.CLOUD && root.CLOUD.role) || ''); } catch (e) { return ''; }
   }
   function roleLabel(r) {

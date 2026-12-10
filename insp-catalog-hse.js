@@ -125,7 +125,7 @@
         { no: 18, cls: 'I', sec: 's4', owner: 'hse',
           text: 'فحص دوري موثق لكل معدة قبل الاستخدام',
           ref: 'سجل المعدات — ممارسة داخلية',
-          ev: [{ kind: 'form', code: 'HSE-EQ', window: 'month' }] },
+          ev: [{ kind: 'form', code: 'HSE-EQINSP', window: 'month' }] },
 
         /* ---------- التوثيق والحفظ ---------- */
         { no: 19, cls: 'I', sec: 's5', owner: 'hse',
