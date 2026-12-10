@@ -427,8 +427,10 @@
       snapshots: snapshots(),
       canEdit: true,
       on: {
-        manual: saveEvidence,
-        na: saveNA,
+        /* بعد أي إثبات أو «لا ينطبق» بنعيد حساب الشاشة على طول،
+           عشان الرقم يتحرك قدام عينه من غير ما يعمل reload. */
+        manual: function (p) { saveEvidence(p); if (handle && handle.refresh) handle.refresh({ data: data() }); },
+        na: function (p) { saveNA(p); if (handle && handle.refresh) handle.refresh({ data: data() }); },
         snapshot: saveSnapshot
       }
     });
