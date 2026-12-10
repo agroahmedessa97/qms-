@@ -19,4 +19,17 @@ grep -q "register('sw.js?v=' + " index.html || { echo "FAIL: service worker regi
 # 4) رقم البناء لازم يطابق اللي في sw.js كاحتياطي
 SWF=$(grep -o "FALLBACK = '[^']*'" sw.js | head -1 | sed "s/.*'\(.*\)'/\1/")
 [ "$SWF" = "$NEW" ] || { echo "FAIL: sw.js fallback build ($SWF) != $NEW"; exit 1; }
+
+# 5) التغليف: نسخة نظيفة بلا dotfiles ولا مصادر، والتحقق جواها
+if [ "${2:-}" = "--pack" ]; then
+  STG=/tmp/qms-pack
+  rm -rf "$STG"; mkdir -p "$STG"
+  ( cd "$(dirname "$0")" && tar -cf - --exclude='.git*' --exclude='sql' --exclude='supabase' --exclude='*.md' --exclude='build.sh' . ) | ( cd "$STG" && tar -xf - )
+  BAD=$(cd "$STG" && find . -name '.*' -not -name '.' | head -1)
+  if [ -n "$BAD" ]; then echo "FAIL: dotfile in publish tree: $BAD"; exit 1; fi
+  OUT="/downloads/qms-build-$NEW.zip"
+  rm -f "$OUT"
+  ( cd "$STG" && zip -qr "$OUT" . )
+  echo "PACKED: $OUT  files=$(cd "$STG" && find . -type f | wc -l)  bytes=$(stat -c%s "$OUT")  md5=$(md5sum "$OUT" | cut -d" " -f1)"
+fi
 echo "OK: build $NEW, cache name derived from ?v=$NEW, no hand-typed cache name"

@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-114">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-115">
 </head>
 
 <body>
@@ -2932,14 +2932,16 @@ function drawer() {
   if (lock) lock.onclick = function () { closeDr(); showGate(''); };
   const woff = $('drWaOff');
   if (woff) woff.onclick = function () {
-    if (!confirm('تلغي الدخول بالبصمة من الجهاز ده؟ هترجع تدخل بالباسورد.')) return;
-    waForget(); closeDr(); toast('اتلغت البصمة من الجهاز ده.', 'ok'); drawer();
+    qAsk('تلغي الدخول بالبصمة من الجهاز ده؟ هترجع تدخل بالباسورد.', function () {
+      waForget(); closeDr(); toast('اتلغت البصمة من الجهاز ده.', 'ok'); drawer();
+    }, { title: 'إلغاء البصمة', ok: 'الغي' });
   };
   const out = $('drOut');
   if (out) out.onclick = function () {
-    if (!confirm('تحب تخرج من الحساب؟ بياناتك محفوظة على السيرفر.')) return;
-    sbClear(); CLOUD.company = null; CLOUD.role = null; CLOUD.checked = true;
-    saveCloudCache(); closeDr(); location.hash = ''; showGate('');
+    qAsk('تحب تخرج من الحساب؟ بياناتك محفوظة على السيرفر.', function () {
+      sbClear(); CLOUD.company = null; CLOUD.role = null; CLOUD.checked = true;
+      saveCloudCache(); closeDr(); location.hash = ''; showGate('');
+    }, { title: 'خروج', ok: 'اخرج' });
   };
 }
 function openDr() { const d = $('drawer'), s = $('scrim'); if (d) d.classList.add('on'); if (s) s.classList.add('on'); }
@@ -2967,7 +2969,7 @@ function render() {
   }
   const map = {
     home: home, docs: docsPage, doc: docEdit, forms: formsPage, form: formEdit,
-    recs: recsPage, rec: recEdit, params: paramsPage, imp: importPage, legacy: legacyPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
+    recs: recsPage, rec: recEdit, params: paramsPage, pick: pickPage, imp: importPage, legacy: legacyPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
     apply: applyPage, team: teamPage, set: setPage, lists: listsPage, assist: assistPage, diag: diagPage, acct: acctPage, pay: payPage
   };
   const fn = map[rt.r] || home;
@@ -4048,11 +4050,42 @@ function recsPage() {
   const b = $('newRec');
   if (b) b.onclick = function () {
     if (forms.length === 1) { go('rec?f=' + encodeURIComponent(forms[0].id)); return; }
-    const opts = forms.map(function (f) { return f.code + ' — ' + f.title; });
-    const pick = window.prompt('اختار النموذج (اكتب رقمه):\n' + opts.map(function (o, i) { return (i + 1) + ') ' + o; }).join('\n'));
-    const i = parseInt(pick, 10) - 1;
-    if (i >= 0 && forms[i]) go('rec?f=' + encodeURIComponent(forms[i].id));
+    go('pick');
   };
+}
+
+
+/* ---------- شاشة اختيار النموذج: بحث بالكود والاسم، مجمّعة بالإدارة ---------- */
+let PK_Q = '';
+function pickPage() {
+  const app = $('app');
+  const q = String(PK_Q || '').trim().toLowerCase();
+  const forms = allForms().filter(function (f) {
+    return !q || String(f.code || '').toLowerCase().indexOf(q) >= 0 || String(f.title || '').toLowerCase().indexOf(q) >= 0 || String(f.en || '').toLowerCase().indexOf(q) >= 0;
+  });
+  const byDept = {};
+  forms.forEach(function (f) { const k = f.dept || '—'; (byDept[k] = byDept[k] || []).push(f); });
+  const ds = Object.keys(byDept).sort();
+  app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'home\')">رجوع</button></div>' +
+    '<h2>اختار النموذج</h2>' +
+    '<div class="card"><input id="pkQ" class="fl" type="text" placeholder="اكتب كود النموذج أو جزء من اسمه — QA-F029 أو مواصفة" value="' + esc(PK_Q) + '">' +
+      '<div class="mut" style="font-size:12px;margin-top:6px">' + forms.length + ' نموذج في ' + ds.length + ' إدارة</div></div>' +
+    (ds.length ? ds.map(function (d) {
+      return '<div class="card"><b>' + esc(deptName(d)) + '</b><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">' +
+        byDept[d].map(function (f) {
+          return '<button class="btn s" onclick="go(\'rec?f=' + encodeURIComponent(f.id) + '\')" style="text-align:right"><b dir="ltr">' + esc(f.code) + '</b> — ' + esc(f.title) + '</button>';
+        }).join('') + '</div></div>';
+    }).join('') : '<div class="card mut">مفيش نموذج بالكود أو الاسم ده. جرّب جزء من الاسم.</div>');
+  const inp = $('pkQ');
+  if (inp) {
+    inp.oninput = function () {
+      PK_Q = inp.value;
+      const pos = inp.selectionStart;
+      pickPage();
+      const n = $('pkQ');
+      if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) {} }
+    };
+  }
 }
 
 function recEdit(q) {
@@ -4572,8 +4605,10 @@ function deptsPage() {
   Array.prototype.forEach.call(app.querySelectorAll('button[data-rm]'), function (b) {
     b.onclick = function () {
       const id = b.getAttribute('data-rm');
-      if (!confirm('تحذف الإدارة؟')) return;
-      removeFrom(ST.depts, id); syEnqueueTomb(ST.depts, id); render();
+      const d0 = allDepts().filter(function (x) { return x.id === id; })[0];
+      qAsk('هتتشال الإدارة ' + ((d0 && d0.name) || '') + ' من الشاشات. النماذج والسجلات مش بتتمسح.', function () {
+        removeFrom(ST.depts, id); syEnqueueTomb(ST.depts, id); render();
+      }, { title: 'حذف إدارة', ok: 'احذف', danger: true });
     };
   });
   Array.prototype.forEach.call(app.querySelectorAll('button[data-ed]'), function (b) {
@@ -4619,8 +4654,11 @@ function catsPage() {
   };
   Array.prototype.forEach.call(app.querySelectorAll('button[data-rm]'), function (b) {
     b.onclick = function () {
-      if (!confirm('تحذف التصنيف؟')) return;
-      removeFrom(ST.cats, b.getAttribute('data-rm')); render();
+      const cid = b.getAttribute('data-rm');
+      const c0 = allCats().filter(function (x) { return x.id === cid; })[0];
+      qAsk('هيتشال التصنيف ' + ((c0 && c0.name) || '') + '؟', function () {
+        removeFrom(ST.cats, cid); render();
+      }, { title: 'حذف تصنيف', ok: 'احذف', danger: true });
     };
   });
 }
@@ -8739,12 +8777,13 @@ async function qmsLinksPaint(recId) {
   });
   Array.prototype.forEach.call(box.querySelectorAll('[data-unlink]'), function (b) {
     b.onclick = async function () {
-      if (!confirm('تفصل الربط ده؟ الحركة هتتسجل في سجل التغييرات.')) return;
+      qAsk('تفصل الربط ده؟ الحركة هتتسجل في سجل التغييرات.', async function () {
       try {
         await sbFetch('/rest/v1/rpc/qms_link_remove', { method: 'POST', body: { p_company: CLOUD.company.id, p_id: b.getAttribute('data-unlink') } });
         toast('الربط اتفصل.', 'ok');
         qmsLinksPaint(recId);
       } catch (e) { toast('مش قادر أفصل: ' + String((e && e.message) || e), 'err'); }
+      }, { title: 'فصل الربط', ok: 'افصل' });
     };
   });
   const add = $('lnkAdd');
@@ -9161,7 +9200,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-114';
+window.QMS_BUILD = '2026-12-10-115';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -10999,10 +11038,11 @@ async function supEditPage(sup) {
     go('sup?id=' + rec.id);
   };
   if (!isNew && $('supDel')) $('supDel').onclick = function () {
-    if (!confirm('يتشال المورد من الشاشات ويبقى في سلة المحذوفات 48 ساعة؟')) return;
-    removeFrom(ST.sups, sup.id);
-    syEnqueueTomb(ST.sups, sup.id, { label: sup.name });
-    go('sup');
+    qAsk('هيتشال المورد ' + ((sup && sup.name) || '') + ' من الشاشات، ويبقى في سلة المحذوفات 48 ساعة.', function () {
+      removeFrom(ST.sups, sup.id);
+      syEnqueueTomb(ST.sups, sup.id, { label: sup.name });
+      go('sup');
+    }, { title: 'حذف مورد', ok: 'احذف', danger: true });
   };
   if (!isNew && $('spLink')) $('spLink').onclick = async function () {
     const recId = $('spNc').value;
@@ -11967,11 +12007,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-114"></script>
-<script src="insp-print.js?v=2026-12-10-114"></script>
-<script src="insp-screen.js?v=2026-12-10-114"></script>
-<script src="insp-catalog.js?v=2026-12-10-114"></script>
-<script src="insp-editor.js?v=2026-12-10-114"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-114"></script>
+<script src="insp-engine.js?v=2026-12-10-115"></script>
+<script src="insp-print.js?v=2026-12-10-115"></script>
+<script src="insp-screen.js?v=2026-12-10-115"></script>
+<script src="insp-catalog.js?v=2026-12-10-115"></script>
+<script src="insp-editor.js?v=2026-12-10-115"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-115"></script>
 <script src="qms-sync.js"></script>
 </body></html>

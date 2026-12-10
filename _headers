@@ -5,3 +5,15 @@
   Permissions-Policy: geolocation=(self), microphone=(self), camera=(self)
   Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://dzfimacaatxmhsbznbgi.supabase.co wss://dzfimacaatxmhsbznbgi.supabase.co https://api.cloudflare.com https://generativelanguage.googleapis.com https://api.groq.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+
+/sql/*
+  Cache-Control: no-store
+
+/*.md
+  Cache-Control: no-store
+
+/supabase/*
+  Cache-Control: no-store
+
+/functions/*
+  Cache-Control: no-store
