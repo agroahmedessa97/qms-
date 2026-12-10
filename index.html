@@ -2054,45 +2054,32 @@ async function chainAct(id, action, note) {
     } catch (e) {}
     return;
   }
-  const me = ((sbSession() || {}).email || '').toLowerCase();
-  const mine = __memA.filter(function (m) { return m.email === me; })[0] || {};
-  const sig = { name: (mine.name || mine.email || ''), email: mine.email || '', role: mine.role || '', dept: mine.dept || '', at: new Date().toISOString(), code: (mine.sig_code || '') };
-  const st = ch[i];
-  st.by = sig.name; st.at = sig.at; st.note = note || ''; st.sig = sig;
-  if (action === 'approve') {
-    st.state = 'done';
-    const nx = ch[i + 1];
-    if (nx) {
-      nx.state = 'pending'; nx.at = ''; nx.by = '';
-      r.assigned_dept = nx.dept; r.assigned_role = nx.role || ''; r.assigned_at = new Date().toISOString();
-      notifyDept(nx.dept, r, 'target');
-    } else {
-      r.chain_done = true;
-      const own = (formById(r.form_id) || {}).dept || r.dept || '';
-      r.assigned_dept = own; r.assigned_role = ''; r.assigned_at = new Date().toISOString();
-      notifyDept(own, r, 'target');
-    }
-  } else {
-    st.state = 'rejected';
-    const pv = ch[i - 1];
-    if (pv) {
-      pv.state = 'pending'; pv.by = ''; pv.at = '';
-      r.assigned_dept = pv.dept; r.assigned_role = pv.role || ''; r.assigned_at = new Date().toISOString();
-      notifyDept(pv.dept, r, 'target');
-    }
-  }
-  r.chain = ch;
-  r.chain_rev = Number(fresh.rev || r.chain_rev || 0) + 1;
-  upsert(ST.recs, r); syEnqueue();
-  /* الاعتماد مش بينجح غير لما السيرفر يستلمه فعلاً — مفيش «اتعتمد» على الجهاز بس */
-  try { await syFlush(); } catch (e) {}
-  if (syQ().some(function (x) { return x.id === ('rec|' + r.id); })) {
-    toast('الخطوة اتسجلت على الجهاز بس السيرفر ما استلمهاش. اضغط تحديث وأعد المحاولة.', 'err');
+  /* الاعتماد بيتم على السيرفر: هو اللي بيتحقق من الخطوة ومن رقم النسخة
+     وبيحوّل السجل، وبيرجّع السجل الجديد. مفيش كتابة من العميل على السجل هنا. */
+  let nd = null;
+  try {
+    nd = await sbFetch('/rest/v1/rpc/qms_chain_act', {
+      method: 'POST',
+      body: { p_company: CLOUD.company.id, p_key: r.id, p_expected_rev: Number(r.chain_rev || 0),
+              p_action: action, p_note: note || '' }
+    });
+  } catch (e) {
+    const msg = (e && e.message) || 'مش قادر أسجل الاعتماد على السيرفر.';
+    toast(msg, 'err');
+    /* السجل اتحرك؟ هات نسخته الحقيقية من السيرفر عشان الشاشة تورّي الخطوة الحالية */
+    try {
+      const rows = await sbFetch('/rest/v1/qms_records?select=rec_key,data&company_id=eq.' + CLOUD.company.id +
+        '&kind=eq.rec&rec_key=eq.' + encodeURIComponent(r.id), { method: 'GET' });
+      if (rows && rows[0] && rows[0].data) { upsert(ST.recs, Object.assign({ id: rows[0].rec_key }, rows[0].data)); render(); }
+    } catch (e2) {}
     return;
   }
+  const label = (chainState(r)[i] || {}).label || '';
+  if (nd) { upsert(ST.recs, Object.assign({ id: r.id }, nd)); }
+  try { notifyDept(nd && nd.assigned_dept, recById(r.id) || r, 'target'); } catch (e) {}
   setSaveState('saved');
-  try { qmsLog(r.id, action === 'approve' ? 'chain-approve' : 'chain-reject', { step: i, label: st.label, note: note || '' }); } catch (e) {}
-  toast(action === 'approve' ? ('اتعتمدت خطوة: ' + st.label) : ('اترجع للخطوة السابقة بسبب: ' + (note || '—')), 'ok');
+  try { qmsLog(r.id, action === 'approve' ? 'chain-approve' : 'chain-reject', { step: i, label: label, note: note || '' }); } catch (e) {}
+  toast(action === 'approve' ? ('اتعتمدت خطوة: ' + label) : ('اترجع للخطوة السابقة بسبب: ' + (note || '—')), 'ok');
   go('queue');
 }
 function chainCard(r) {
@@ -2727,6 +2714,7 @@ function syArmRetry(ms) {
 /* الكتابة على السيرفر: تعديل لو الصف موجود، وإنشاء لو مش موجود.
    مش بنستخدم ON CONFLICT DO UPDATE: RLS بيرفضها لعضو إدارة وهو بيكتب سجل إدارته تانية،
    مع إن التعديل العادي على نفس الصف مسموح. عشان كده بنفصل الحالتين. */
+window.__SYLOG = window.__SYLOG || [];
 async function sbPutRow(rco, kind, rec_key, data) {
   /* إنشاء الأول (من غير ON CONFLICT، ومن غير RETURNING)، ولو الصف موجود السيرفر بيرد 409 فبنعدّل.
      مش بنستخدم return=representation: قراءة الصف بعد الكتابة محتاجة صلاحية قراءة عليه،
@@ -2739,12 +2727,15 @@ async function sbPutRow(rco, kind, rec_key, data) {
       headers: { 'Prefer': 'return=minimal' },
       body: [{ company_id: rco, kind: kind, rec_key: rec_key, data: data, deleted: false }]
     });
+    window.__SYLOG.push(kind + '|' + rec_key + ' new ok');
     return 'new';
   } catch (e) {
     if ((e && e.status) === 409) {
       await sbFetch(path, { method: 'PATCH', headers: { 'Prefer': 'return=minimal' }, body: { data: data, deleted: false } });
+      window.__SYLOG.push(kind + '|' + rec_key + ' patch ok');
       return 'upd';
     }
+    window.__SYLOG.push(kind + '|' + rec_key + ' ERR ' + ((e && e.status) || '?') + ' ' + ((e && e.message) || '').slice(0, 80));
     throw e;
   }
 }
