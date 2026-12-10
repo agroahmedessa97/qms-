@@ -360,6 +360,7 @@
       safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); });
       return pushEvidenceRow('manual', k, row).then(function (ok) {
         if (ok) clearPending(key, k);
+        notice = '';
         if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
         return row;
       });
@@ -403,6 +404,38 @@
         if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
         return rows.length;
       });
+    });
+  }
+
+  /* ---------- حذف إثبات: الصف والورقة اللي في الباكِت ---------- */
+  function deleteObject(path) {
+    if (!path) return Promise.resolve(true);
+    if (typeof root.cloudDel === 'function') {
+      try { return Promise.resolve(root.cloudDel(path)).then(function (r) { return r !== false; }, function () { return false; }); }
+      catch (e) { return Promise.resolve(false); }
+    }
+    if (typeof root.sbFetch !== 'function') return Promise.resolve(false);
+    return root.sbFetch('/storage/v1/object/qms-files/' + path, { method: 'DELETE' })
+      .then(function () { return true; }).catch(function () { return false; });
+  }
+
+  /* حذف إثبات من الشاشة: الصف بيتشال من الجهاز، وعليه علامة حذف على السيرفر،
+     والورقة اللي في الباكِت بتتشال معاه. لو الحذف من الباكِت ما اشتغلش
+     (صلاحية أو سياسة)، بنقولها بصراحة بدل ما نسيب ورقة شبح. */
+  function deleteEvidence(p) {
+    var key = (root.PFX || '') + 'insp:evidence';
+    var all = manualMap();
+    var k = p.checklistId + ':' + p.itemNo;
+    var row = all[k];
+    delete all[k];
+    safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+    clearFail(k);
+    var tomb = pushEvidenceRow('manual', k, { deleted: true, at: new Date().toISOString() });
+    var obj = (row && row.file && row.file.path) ? deleteObject(row.file.path) : Promise.resolve(true);
+    return Promise.all([tomb, obj]).then(function (r) {
+      notice = '';
+      if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+      return { row: !!row, object: !!r[1], path: (row && row.file && row.file.path) || null };
     });
   }
 
@@ -622,10 +655,11 @@
   }
 
   /* نقطة الدخول: بتركب شاشة الجاهزية جوه صفحة insp الحالية */
+  var notice = '';
   function mountApp(host, opts) {
     opts = opts || {};
     autoSnapshot();
-    var handle = root.InspScreen.mount(host, {
+    var screen = root.InspScreen.mount(host, {
       catalog: catalogCurrent(),
       checklistId: opts.checklistId || 'nfsa-acc',
       company: coName(),
@@ -633,7 +667,14 @@
       data: data(),
       snapshots: snapshots(),
       canEdit: true,
+      /* الشاشة بتسحب البيانات الحالية بنفسها في كل رسم، فمفيش رقم قديم يفضل واقف */
+      reload: data,
+      notice: notice,
       on: {
+        reject: function (msg) {
+          notice = msg;
+          if (handle && handle.refresh) handle.refresh();
+        },
         /* بعد أي إثبات أو «لا ينطبق» بنعيد حساب الشاشة على طول،
            عشان الرقم يتحرك قدام عينه من غير ما يعمل reload.
            المرفق بيترفع الأول، فالشاشة بتتحدّث بعد ما الرفع يخلص. */
@@ -653,6 +694,14 @@
         snapshot: saveSnapshot
       }
     });
+    var handle = {
+      refresh: function (patch) {
+        var p = { data: data(), catalog: catalogCurrent(), snapshots: snapshots(), notice: notice };
+        if (patch) { for (var k in patch) p[k] = patch[k]; }
+        return screen.refresh(p);
+      },
+      getRun: function () { return screen.getRun(); }
+    };
     /* سحب الإثبات المحفوظ على السيرفر: لو اتكتب من جهاز تاني، يظهر هنا */
     syncEvidence().then(function (changed) {
       if (changed && handle && handle.refresh) handle.refresh({ data: data() });
@@ -664,5 +713,5 @@
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveDocEvidence: saveDocEvidence, syncEvidence: syncEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveDocEvidence: saveDocEvidence, syncEvidence: syncEvidence, deleteEvidence: deleteEvidence, deleteObject: deleteObject, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);

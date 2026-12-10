@@ -130,14 +130,15 @@
      الباكِت بياخد لحد 10 م.ب، فالسقف بعد الضغط 2.5 م.ب — صورة موبايل واضحة للمفتش
      ومن غير ما تتملّي مساحة الجهاز. */
   var MAXW = 1600, MAXBYTES = 2500000, PDFMAX = 8000000;
+  function mb(n) { return (Math.round((n || 0) / 104857.6) / 10) + ' م.ب'; }
   function shrinkFile(file, cb) {
     if (!file) return cb(null);
     var base = (file.name || 'photo').replace(/\.[^.]+$/, '');
     if (file.type === 'application/pdf') {
-      if (file.size > PDFMAX) return cb({ error: 'ملف الـ PDF أكبر من 8 م.ب (' + Math.round(file.size / 1048576 * 10) / 10 + ' م.ب). صوّر الصفحة اللي تهمك أو ارفع ملف أصغر.' });
+      if (file.size > PDFMAX) return cb({ error: 'ملف الـ PDF ' + mb(file.size) + ' والحد 8 م.ب، فالملف ما اترفعش والبند ما اتسجلش عليه حاجة. صوّر الصفحة اللي تهمك بالموبايل (الصورة بتتضغط لوحدها) أو ارفع نسخة أصغر من 8 م.ب.' });
       return cb({ name: base + '.pdf', type: 'application/pdf', blob: file });
     }
-    if (file.type.indexOf('image/') !== 0) return cb({ error: 'المرفق لازم يكون صورة أو PDF.' });
+    if (file.type.indexOf('image/') !== 0) return cb({ error: 'الملف اللي اخترته (' + (file.type || 'نوع مش معروف') + ') مش صورة ولا PDF، فما اترفعش. اختار صورة من الكاميرا أو ملف PDF.' });
     var img = new Image();
     var url = URL.createObjectURL(file);
     img.onload = function () {
@@ -163,7 +164,7 @@
         if (b.size <= MAXBYTES) return cb({ name: name, type: 'image/jpeg', blob: b });
         toBlob(0.6, function (b2) {
           if (b2 && b2.size <= MAXBYTES) return cb({ name: name, type: 'image/jpeg', blob: b2 });
-          cb({ error: 'الصورة لسه كبيرة بعد الضغط. جرّب صورة أوضح من مسافة أقرب.' });
+          cb({ error: 'الصورة لسه ' + mb(b2 ? b2.size : b.size) + ' بعد الضغط والحد 2.5 م.ب، فما اترفعتش. صوّر من مسافة أقرب شوية أو اختار صورة أصغر.' });
         });
       });
     };
@@ -303,6 +304,11 @@
 
   /* ---------- الشاشة كاملة ---------- */
   function render(el, ctx) {
+    /* كل رسم بيقرا البيانات من مكانها الحالي، مش من نسخة اتقفلت وقت الفتح.
+       ده اللي بيخلي الرقم يتحرك أول ما الإثبات يتسجل، ومن غير reload. */
+    if (typeof ctx.reload === 'function') {
+      try { var freshData = ctx.reload(); if (freshData) ctx.data = freshData; } catch (e) {}
+    }
     var catalog = ctx.catalog;
     var list = checklistOptions(catalog);
     var id = ctx.checklistId || (list[0] && list[0].id);
@@ -334,6 +340,8 @@
             '</div>' : '') +
         '<div class="insp-chips insp-noprint">' + chips + '</div>' +
         (ctx.banner ? '<div class="insp-banner">' + esc(ctx.banner) + '</div>' : '') +
+        (ctx.notice ? '<div class="insp-banner" style="border-color:#fda29b;background:#fef3f2;color:#b42318">' +
+          esc(ctx.notice) + '</div>' : '') +
         (ctx.data && ctx.data.stalePending
           ? '<div class="insp-banner" style="border-color:#f0b429;background:#fffaeb">' +
             '<b>' + ctx.data.stalePending + ' إثبات</b> متسجل على الجهاز ده ولسه ما وصلش للسجل العام من أكتر من يوم. ' +
@@ -473,6 +481,7 @@
         if (res.error) {
           msg.textContent = res.error; msg.style.color = '#b42318';
           okBtn.disabled = false; okBtn.textContent = 'تأكيد';
+          if (ctx.on && ctx.on.reject) ctx.on.reject(res.error);
           return;
         }
         okBtn.textContent = 'برفع المستند…';
@@ -504,7 +513,7 @@
           '<label>اللي أثبته</label><input id="insp-by" placeholder="الاسم">' +
           '<label>مرفق الإثبات (صورة أو PDF)</label>' +
           '<input id="insp-file" type="file" accept="image/*,application/pdf">' +
-          '<div class="insp-sub" id="insp-file-msg" style="margin-top:4px">الصورة هي الإثبات. من غير مرفق، البند بيفضل كلام.</div>') +
+          '<div class="insp-sub" id="insp-file-msg" style="margin-top:4px">الصورة هي الإثبات. من غير مرفق، البند بيفضل كلام. الصور بتتضغط تلقائياً لحد 1600 بكسل عرض و2.5 م.ب، والـ PDF لحد 8 م.ب.</div>') +
       '<div class="insp-dlg-act">' +
         '<button class="insp-btn primary" data-ok="1">تأكيد</button>' +
         '<button class="insp-btn ghost" data-cancel="1">إلغاء</button>' +
@@ -532,6 +541,8 @@
               var msg = dlg.querySelector('#insp-file-msg');
               if (msg) { msg.textContent = res.error; msg.style.color = '#b42318'; }
               if (okBtn) { okBtn.disabled = false; okBtn.textContent = 'تأكيد'; }
+              /* الرفض لازم يفضل مكتوب على الشاشة كمان، مش جوه نافذة بتتقفل */
+              if (ctx.on && ctx.on.reject) ctx.on.reject(res.error);
               return;
             }
             payload.file = res;
