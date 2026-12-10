@@ -183,7 +183,8 @@
     var miss = strictOn ? missingRequired(store, rec) : [];
     if (miss.length) complete = false;
     return {
-      partialWhy: miss.length ? ('ناقص: ' + miss.join('، ')) : null,
+      missing: miss,
+      partialWhy: miss.length ? ('ناقص: ' + miss.map(function (k) { return (FIELD_LABEL && FIELD_LABEL[k]) || k; }).join('، ')) : null,
       id: String(id || (store + ':' + at)),
       kind: 'form',
       code: f.code || store,
@@ -197,6 +198,76 @@
       url: null,
       meta: { store: store, raw: null }
     };
+  }
+
+  /* ---------- استكمال السجل الناقص ----------
+     المحوّل ما بيكتبش: بيجهّز اللي ناقص، والتطبيق هو اللي بيحفظ.
+     لازم اسم اللي عدّل، وكل تعديل بيتسجل: مين، إمتى، وإيه اللي اتغير. */
+  var FIELD_LABEL = {
+    date: 'التاريخ', by: 'اللي عمله', who: 'اللي اتدرب', items: 'بنود الفحص',
+    course: 'الموضوع', type: 'النوع', person: 'الشخص', action: 'الإجراء اللي اتاخد',
+    participants: 'المشاركين', report: 'نتيجة التجربة', end: 'وقت الانتهاء',
+    eqName: 'اسم المعدة', eqId: 'كود المعدة'
+  };
+
+  /* بيرجّع السجل بشكلين: الخام (عشان نقارن القيم قبل وبعد) والمحوّل */
+  function findRecord(store, id, opts) {
+    var rows = listOf(readStore(store));
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i] && String(rows[i].id || rows[i].key || rows[i].rec_key) === String(id)) {
+        norm.strict = (opts && opts.strict) || [];
+        return { raw: rows[i], norm: norm(store, rows[i]) };
+      }
+    }
+    return null;
+  }
+
+  /* خطة الاستكمال: السجل ناقص إيه، وكل حقل باسمه العربي */
+  function repairPlan(store, id, opts) {
+    var found = findRecord(store, id, opts);
+    if (!found) return null;
+    var rec = found.norm;
+    return {
+      store: store,
+      id: rec.id,
+      label: rec.label,
+      missing: (rec.missing || []).map(function (k) {
+        return { field: k, label: FIELD_LABEL[k] || k };
+      }),
+      canRepair: typeof root.hseApplyPatch === 'function'
+    };
+  }
+
+  /* التعديل: بيتسجل، وبيتمرر للتطبيق يحفظه. مفيش كتابة من هنا. */
+  function applyRepair(p) {
+    p = p || {};
+    var store = p.store, id = p.id, by = (p.by || '').trim();
+    if (!store || !id) return Promise.resolve({ ok: false, err: 'مفيش سجل محدد' });
+    if (!by) return Promise.resolve({ ok: false, err: 'اكتب اسم اللي عدّل السجل — التعديل من غير اسم ما بيتقبلش' });
+    var found = findRecord(store, id, p.opts);
+    if (!found) return Promise.resolve({ ok: false, err: 'السجل مش موجود' });
+    var raw = found.raw;
+    var values = p.values || {};
+    var changes = {};
+    Object.keys(values).forEach(function (k) {
+      var from = raw[k];
+      var to = values[k];
+      if (String(from === undefined || from === null ? '' : from) !== String(to === undefined || to === null ? '' : to)) {
+        changes[k] = { from: from === undefined ? null : from, to: to === undefined ? null : to };
+      }
+    });
+    if (!Object.keys(changes).length) return Promise.resolve({ ok: false, err: 'مفيش تغيير في أي حقل' });
+    var log = { kind: 'insp-repair', at: new Date().toISOString(), by: by, store: store, id: String(id), changes: changes };
+    if (typeof root.hseApplyPatch !== 'function') {
+      return Promise.resolve({ ok: false, err: 'التعديل لازم يمر على تطبيق السلامة — مسار الحفظ مش متاح هنا', log: log });
+    }
+    var out;
+    try { out = root.hseApplyPatch({ store: store, id: id, values: values, log: log }); }
+    catch (e) { return Promise.resolve({ ok: false, err: String((e && e.message) || e), log: log }); }
+    return Promise.resolve(out).then(function (r) {
+      if (r === false || (r && r.ok === false)) return { ok: false, err: (r && r.err) || 'التطبيق رفض التعديل', log: log };
+      return { ok: true, log: log, changes: changes };
+    });
   }
 
   function listOf(v) {
@@ -253,7 +324,17 @@
       company: opts.company || (root.CLOUD && root.CLOUD.company && root.CLOUD.company.name) || '',
       data: data(opts),
       canEdit: false,
-      reload: function () { return data(opts); }
+      reload: function () { return data(opts); },
+      /* الاستكمال: بيتمرر للتطبيق يحفظه، والمحوّل ما بيكتبش بنفسه */
+      on: {
+        repair: function (p) {
+          return applyRepair({ store: p.store, id: p.id, values: p.values, by: p.by, opts: opts })
+            .then(function (r) {
+              if (r.ok && root.InspHse && root.InspHse.onRepair) root.InspHse.onRepair(r.log);
+              return r;
+            });
+        }
+      }
     };
     return root.InspScreen.mount(host, ctx);
   }
@@ -265,6 +346,9 @@
     data: data,
     mountApp: mountApp,
     /* للتوثيق والتسليم: خريطة الحقول زي ما هي */
+    repairPlan: repairPlan,
+    applyRepair: applyRepair,
+    FIELD_LABEL: FIELD_LABEL,
     REQUIRED: REQUIRED,
     missingRequired: missingRequired,
     requiredMap: function () {

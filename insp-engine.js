@@ -87,7 +87,11 @@
       complete: r.complete !== false,
       label: r.label || r.title || null,
       url: r.url || null,
-      meta: r.meta || null
+      meta: r.meta || null,
+      /* السجل الناقص بيحمل معاه مين هو وناقص إيه، عشان الشاشة تقدر تستكمله */
+      store: r.store || null,
+      missing: r.missing || null,
+      partialWhy: r.partialWhy || null
     };
   }
 
@@ -176,7 +180,12 @@
       } else if (hits.length) {
         out.state = STATE.PARTIAL;
         out.ids = hits.slice(0, 5).map(function (r) { return r.id; });
-        out.why = 'سجل ' + binding.code + ' موجود بس ناقص بيانات';
+        var p = hits[0];
+        out.why = p.partialWhy || ('سجل ' + binding.code + ' موجود بس ناقص بيانات');
+        /* السجل الناقص لازم يبقى قابل للاستكمال: مين السجل، وناقص إيه بالظبط */
+        out.recId = p.id || null;
+        out.store = p.store || null;
+        out.missing = p.missing || null;
       } else {
         out.state = STATE.MISSING;
         out.why = 'مفيش سجل ' + binding.code + ' في ' + windowLabel(binding, freq);

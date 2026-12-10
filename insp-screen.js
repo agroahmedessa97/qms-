@@ -217,6 +217,7 @@
         '<div style="margin-top:8px"><span class="insp-st ' + it.state + '">' + esc(stLabel(it.state)) + '</span></div>' +
         (ctx.canEdit ? '<div style="margin-top:8px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
           '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
+        repairCell(it, ctx) +
         evCell(ctx, run.checklistId || ctx.checklistId, it.no) +
       '</div>' +
     '</div>';
@@ -245,6 +246,7 @@
           }).join('<br>') + '</div>' +
           (ctx.canEdit ? '<div style="margin-top:6px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
             '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
+          repairCell(it, ctx) +
           evCell(ctx, checklist.id, it.no) +
           '</div></div>';
       });
@@ -400,6 +402,14 @@
           }
           return;
         }
+        if (act === 'repair') {
+          openRepairDialog(el, ctx, {
+            store: b.getAttribute('data-store'),
+            id: b.getAttribute('data-id'),
+            missing: (b.getAttribute('data-missing') || '').split(',').filter(Boolean)
+          });
+          return;
+        }
         if (act === 'ev' || act === 'na') {
           var no = +b.getAttribute('data-no');
           var item = run.items.filter(function (x) { return x.no === no; })[0];
@@ -497,6 +507,77 @@
         var pr = (ctx.on && ctx.on.doc) ? ctx.on.doc(payload) : null;
         if (pr && pr.then) pr.then(done, done); else done();
       });
+    });
+  }
+
+  /* ---------- استكمال سجل ناقص ----------
+     السجل الناقص ما يفضلش إشارة حمراء من غير طريق: الزر بيقول ناقص إيه،
+     وبيفتح الحقول، ولازم اسم اللي عدّل — والتعديل بيتسجل باسمه. */
+  var REPAIR_LABEL = {
+    date: 'التاريخ', by: 'اللي عمله', who: 'اللي اتدرب', items: 'بنود الفحص',
+    course: 'الموضوع', type: 'النوع', person: 'الشخص', action: 'الإجراء اللي اتاخد',
+    participants: 'المشاركين', report: 'نتيجة التجربة', end: 'وقت الانتهاء',
+    eqName: 'اسم المعدة', eqId: 'كود المعدة'
+  };
+
+  function repairTarget(it) {
+    var b = (it.bindings || []).filter(function (x) { return x && x.recId && x.missing && x.missing.length; })[0];
+    return b || null;
+  }
+
+  function repairCell(it, ctx) {
+    if (!ctx.on || !ctx.on.repair) return '';
+    var b = repairTarget(it);
+    if (!b) return '';
+    var names = b.missing.map(function (k) { return REPAIR_LABEL[k] || k; }).join('، ');
+    return '<div class="insp-sub" style="margin-top:6px;color:#b54708">ناقص في السجل: ' + esc(names) + '</div>' +
+      '<div style="margin-top:6px"><button class="insp-btn sm" data-act="repair" data-store="' + esc(b.store || '') +
+      '" data-id="' + esc(b.recId) + '" data-missing="' + esc(b.missing.join(',')) + '">استكمال السجل</button></div>';
+  }
+
+  function openRepairDialog(el, ctx, tgt) {
+    var dlg = document.createElement('div');
+    dlg.className = 'insp-dlg';
+    var fields = (tgt.missing || []).map(function (k) {
+      return '<label>' + esc(REPAIR_LABEL[k] || k) + '</label>' +
+        '<input data-f="' + esc(k) + '" placeholder="' + esc(REPAIR_LABEL[k] || k) + '">';
+    }).join('');
+    dlg.innerHTML = '<div class="insp-dlg-in">' +
+      '<h4>استكمال السجل الناقص</h4>' +
+      '<div class="insp-sub" style="margin-bottom:8px">املأ اللي ناقص، واكتب اسمك. التعديل بيتسجل باسمك ووقته وإيه اللي اتغير.</div>' +
+      fields +
+      '<label>اسم اللي عدّل</label><input id="insp-repair-by" placeholder="الاسم">' +
+      '<div class="insp-sub" id="insp-repair-msg" style="margin-top:6px">من غير اسم، التعديل ما بيتحفظش.</div>' +
+      '<div class="insp-dlg-act">' +
+        '<button class="insp-btn primary" data-ok="1">حفظ التعديل</button>' +
+        '<button class="insp-btn ghost" data-cancel="1">إلغاء</button>' +
+      '</div></div>';
+    el.appendChild(dlg);
+    dlg.querySelector('[data-cancel]').addEventListener('click', function () { dlg.remove(); });
+    dlg.querySelector('[data-ok]').addEventListener('click', function () {
+      var okBtn = dlg.querySelector('[data-ok]');
+      var msg = dlg.querySelector('#insp-repair-msg');
+      var by = ((dlg.querySelector('#insp-repair-by') || {}).value || '').trim();
+      if (!by) { msg.textContent = 'اكتب اسمك الأول — التعديل من غير اسم ما بيتقبلش.'; msg.style.color = '#b42318'; return; }
+      var values = {};
+      dlg.querySelectorAll('[data-f]').forEach(function (inp) {
+        var v = (inp.value || '').trim();
+        if (v) values[inp.getAttribute('data-f')] = v;
+      });
+      if (!Object.keys(values).length) { msg.textContent = 'مفيش حقل اتغير.'; msg.style.color = '#b42318'; return; }
+      okBtn.disabled = true; okBtn.textContent = 'بيحفظ…';
+      var pr = ctx.on.repair({ store: tgt.store, id: tgt.id, values: values, by: by });
+      var done = function (r) {
+        if (r && r.ok === false) {
+          msg.textContent = r.err || 'التعديل ما اتحفظش.';
+          msg.style.color = '#b42318';
+          okBtn.disabled = false; okBtn.textContent = 'حفظ التعديل';
+          return;
+        }
+        dlg.remove();
+        render(el, ctx);
+      };
+      if (pr && pr.then) pr.then(done, function () { done({ ok: false, err: 'التعديل ما اتحفظش.' }); }); else done(pr);
     });
   }
 
