@@ -34,6 +34,9 @@
   }
 
   /* ---------- أجزاء الشاشة ---------- */
+  /* أرقام الكارت كله بنفس الشكل: العدّادات تحته لاتينية، فالرقم الكبير كمان */
+  function countTxt(n) { return String(n); }
+
   function heroHTML(run, checklist, ctx) {
     var t = run.totals;
     var vClass = run.overall.verdict;
@@ -52,10 +55,17 @@
           ((run.reason && run.reason.action) ? ' ' + esc(run.reason.action) : '') +
           '<span class="insp-sub" style="display:block;margin-top:4px">والرقم ده اللي الملف يثبته النهاردة، مش حكم على الشغل.</span></p>' +
         '<div class="insp-hero-main">' +
+          /* الرقم الكبير حكم بالكلام مش نسبة: «٢١ من ٢٤» يتقري على طول،
+             و«٦٫٨٪» لوحدها محدش يعرف منها كويس ولا وحش. النسبة بتيجي تحته
+             ومعاها اتجاهها: النسبة دي المتثبت من اللي ينطبق، والأعلى أحسن. */
           '<div class="insp-hero-num"><div class="insp-big' + (none ? ' insp-big-txt' : '') + '">' +
-            (none ? 'لسه ما اترفعش إثبات' : pctTxt(run.overall.pct)) + '</div>' +
-            '<div class="insp-sub">' + (none ? t.unverifiable + ' بند محتاج إثبات — والرقم بيبدأ يتحرك من أول إثبات تسجله'
-              : t.covered + ' من ' + t.scored + ' عندهم إثبات' + (t.waiting ? ' و' + t.waiting + ' لسه محتاجين' : '')) + '</div></div>' +
+            (none ? 'لسه ما اترفعش إثبات' : countTxt(t.covered) + ' من ' + countTxt(t.scored)) + '</div>' +
+            '<div class="insp-sub">' + (none
+              ? t.unverifiable + ' بند محتاج إثبات — والرقم بيبدأ يتحرك من أول إثبات تسجله'
+              : 'بند متثبت من اللي ينطبق' +
+                (t.waiting ? '، و' + countTxt(t.waiting) + ' لسه محتاجين إثبات' : '') +
+                '<br><b>' + pctTxt(run.overall.pct) + '</b> من البنود اللي تنطبق متثبتة — كل ما النسبة دي تطلع، الجاهزية أحسن') +
+            '</div></div>' +
           '<div class="insp-hero-verdict"><span class="insp-verdict ' + vClass + '">' + esc(vText) + '</span>' +
             (run.overall.headline && run.overall.verdict === 'fail' ? '<div class="insp-sub" style="margin-top:10px;line-height:1.7">' + esc(run.overall.headline) + '</div>' : '') +
           '</div>' +

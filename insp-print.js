@@ -100,9 +100,10 @@
       '<div class="meta"><span>الجهة: ' + esc((ctx.catalog.authorities.filter(function (a) { return a.id === cl.authority; })[0] || {}).name || '') + '</span>' +
       '<span>القائمة: ' + esc(cl.code || '') + ' إصدار ' + esc(cl.edition || '01') + '</span>' +
       '<span>تاريخ الطباعة: ' + esc(new Date(run.at).toLocaleDateString('ar-EG')) + '</span></div>' +
-      '<div class="kpi"><div><b>' + (run.totals.scored ? pct(run.overall.pct) : 'لسه ما اترفعش إثبات') + '</b>الجاهزية</div>' +
-      '<div><b>' + (run.totals.scored ? run.totals.covered + ' من ' + run.totals.scored
-        : run.totals.covered + ' من ' + run.totals.items) + '</b>' + (run.totals.scored ? 'بند مغطى' : 'بند متأكد') + '</div>' +
+      /* الرقم الأول حكم بالكلام، والنسبة تحته باتجاهها */
+      '<div class="kpi"><div><b>' + (run.totals.scored ? run.totals.covered + ' من ' + run.totals.scored : 'لسه ما اترفعش إثبات') + '</b>' +
+        (run.totals.scored ? 'بند متثبت من اللي ينطبق' : 'بند متأكد') + '</div>' +
+      '<div><b>' + (run.totals.scored ? pct(run.overall.pct) : '—') + '</b>النسبة (الأعلى أحسن)</div>' +
       '<div><b>' + run.gaps.length + '</b>بند ناقص</div>' +
       '<div><b>' + (run.totals.manual || 0) + '</b>بند إثبات يدوي</div>' +
       '<div><b>' + run.totals.unverifiable + '</b>مش قابل للتحقق</div>' +
