@@ -75,13 +75,25 @@
         { k: 'who', src: 'shape', rule: 'اللي اتدرب لازم يكون مكتوب' }
       ]
     },
+    /* سطر الإصابة في التطبيق: kind (نوع الإصابة) + date + desc. الحقول دي
+       مطبوعة على شاشة الحوادث نفسها، فبقت من الشكل مش مقدّرة. */
     'log/inc': {
-      label: 'الحوادث',
+      label: 'الحادث المسجل',
       fields: [
-        { k: 'date', src: 'inferred' },
-        { k: 'type', src: 'inferred' },
-        { k: 'person', src: 'inferred' },
-        { k: 'action', src: 'inferred', rule: 'الإجراء اللي اتاخد' }
+        { k: 'date', src: 'shape' },
+        { k: 'kind', src: 'shape', rule: 'نوع الإصابة' },
+        { k: 'desc', src: 'shape', rule: 'وصف الحادث' }
+      ]
+    },
+    /* التحقيق: الحقول دي موجودة فعلاً في سجل التحقيق (what/date/root/actions)
+       ومطبوعة على الشاشة، فمش مقدّرة. */
+    'inv/list': {
+      label: 'التحقيق في الحوادث',
+      fields: [
+        { k: 'date', src: 'shape' },
+        { k: 'what', src: 'shape' },
+        { k: 'root', src: 'shape', rule: 'السبب الجذري' },
+        { k: 'actions', src: 'shape', rule: 'الإجراءات' }
       ]
     },
     'log/drill': {
