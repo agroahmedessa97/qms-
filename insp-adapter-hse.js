@@ -42,7 +42,14 @@
     'env/list':    { code: 'HSE-ENV',     label: 'قياسات بيئة العمل',       date: ['date', 'at'], title: ['type', 'title'] },
     'eval/list':   { code: 'HSE-EVAL',    label: 'تقييم الفريق',            date: ['date', 'at'], title: ['name', 'title'] },
     'ctr/list':    { code: 'HSE-CTR',     label: 'المقاولين',               date: ['date', 'at'], title: ['name', 'title'] },
-    'asm/list':    { code: 'HSE-ASM',     label: 'تقييم المخاطر (ASM)',     date: ['date', 'at'], title: ['name', 'title'] }
+    'asm/list':    { code: 'HSE-ASM',     label: 'تقييم المخاطر (ASM)',     date: ['date', 'at'], title: ['name', 'title'] },
+    'log/med':     { code: 'HSE-MED',     label: 'الفحص الطبي',             date: ['date', 'at'], due: ['next', 'nx'], title: ['name', 'title'] },
+    'log/firstaid':{ code: 'HSE-FIRSTAID',label: 'الإسعافات الأولية',       date: ['date', 'at'], due: ['next', 'nx'] },
+    'log/perm':    { code: 'HSE-PERM',    label: 'تصاريح العمل',            date: ['date', 'at'], title: ['type', 'title'] },
+    'log/privacy': { code: 'HSE-PRIVACY', label: 'حماية العاملين',          date: ['date', 'at'], title: ['type', 'title'] },
+    'preq/list':   { code: 'HSE-PREQ',    label: 'اشتراطات ما قبل العمل',   date: ['date', 'at'], title: ['type', 'title'] },
+    'forms/reg':   { code: 'HSE-FORM',    label: 'النماذج الرسمية',         date: ['date', 'at'], title: ['name', 'title'] },
+    'stat':        { code: 'HSE-STAT',    label: 'الإحصائية النصف سنوية',   date: ['date', 'at'], title: ['period', 'title'] }
   };
 
   function firstOf(rec, keys) {
