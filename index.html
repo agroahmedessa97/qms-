@@ -2868,6 +2868,7 @@ const NAV = [
   ['forms', 'كتالوج النماذج', ''],
   ['recs',  'السجلات المعبأة', ''],
   ['imp',   'استيراد بيانات قديمة', 'mgr'],
+  ['legacy', 'استيراد شغل الشركة القديم', 'mgr'],
   ['notif', 'الإشعارات', ''],
   ['log',   'سجل التغييرات', 'admin'],
   ['perf',  'أداء التيم', 'admin'],
@@ -2962,7 +2963,7 @@ function render() {
   }
   const map = {
     home: home, docs: docsPage, doc: docEdit, forms: formsPage, form: formEdit,
-    recs: recsPage, rec: recEdit, imp: importPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
+    recs: recsPage, rec: recEdit, imp: importPage, legacy: legacyPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
     apply: applyPage, team: teamPage, set: setPage, lists: listsPage, assist: assistPage, diag: diagPage, acct: acctPage, pay: payPage
   };
   const fn = map[rt.r] || home;
@@ -4896,12 +4897,9 @@ function payPage() {
   }
   function loadTesseract() {
     if (window.Tesseract) return Promise.resolve(window.Tesseract);
-    return new Promise(function (res, rej) {
-      const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js';
-      s.onload = function () { res(window.Tesseract); };
-      s.onerror = function () { rej(new Error('تعذر تحميل قارئ الإيصالات')); };
-      document.head.appendChild(s);
+    return impLib('tess').then(function () {
+      if (!window.Tesseract) throw new Error('قارئ الإيصالات مش موجود في نسخة التطبيق (qms-vendor-tesseract.js ناقص).');
+      return window.Tesseract;
     });
   }
 
@@ -6700,10 +6698,11 @@ async function qrPage(q) {
 }
 
 /* ---------- ملصق QR للسجل (كاميرا الموبايل تفتح #q?c=<id>) ---------- */
+const QMS_PUBLIC_BASE = 'https://qms-app-6gm.pages.dev/';
 function qrUrlFor(id) {
-  /* الكود لازم يشاور على لينك https مفتوح للموبايل؛ ملف على الجهاز مش هيتفتح من كاميرا تانية */
-  if (location.protocol === 'file:') return '';
-  const base = location.origin + location.pathname;
+  /* الكود لازم يشاور على لينك https مفتوح للموبايل؛ ملف على الجهاز أو أي أصل مش http/https بياخد الأصل المنشور */
+  const hosted = location.protocol === 'http:' || location.protocol === 'https:';
+  const base = hosted ? (location.origin + location.pathname) : QMS_PUBLIC_BASE;
   return base + '#q?c=' + encodeURIComponent(String(id));
 }
 async function printQrLabel(recId) {
@@ -8396,6 +8395,11 @@ function inMonth(iso, key) {
   return s.slice(0, 7) === key || (s.length >= 10 && s.slice(0, 7) === key);
 }
 
+function repNextMonth(key) {
+  const y = parseInt(String(key).slice(0, 4), 10), m = parseInt(String(key).slice(5, 7), 10);
+  const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+  return ny + '-' + ('0' + nm).slice(-2) + '-01';
+}
 async function reportStats(key) {
   const recs = allRecs().filter(function (r) { return r && !r.deleted; });
   const byStatus = { draft: 0, done: 0, approved: 0, closed: 0 };
@@ -8416,12 +8420,12 @@ async function reportStats(key) {
   let audit = null, links = 0, team = null;
   try {
     const rows = await sbFetch('/rest/v1/qms_audit?company_id=eq.' + CLOUD.company.id +
-      '&at=gte.' + key + '-01&select=action,actor_name,at', { method: 'GET' });
+      '&at=gte.' + key + '-01&at=lt.' + repNextMonth(key) + '&select=action,actor_name,at', { method: 'GET' });
     if (Array.isArray(rows)) audit = rows;
   } catch (e) {}
   try {
     const l = await sbFetch('/rest/v1/qms_links?company_id=eq.' + CLOUD.company.id +
-      '&created_at=gte.' + key + '-01&select=id', { method: 'GET' });
+      '&created_at=gte.' + key + '-01&created_at=lt.' + repNextMonth(key) + '&select=id', { method: 'GET' });
     if (Array.isArray(l)) links = l.length;
   } catch (e) {}
   try {
@@ -8684,10 +8688,136 @@ function impArQuality(s) {
   const good = letters.filter(function (c) { const n = c.codePointAt(0); return n >= 0x0621 && n <= 0x064A; }).length;
   return good / letters.length;
 }
+
+/* ---------- تنضيف نص PDF: حروف تحكم + ليجاتشرات + اتجاه ---------- */
+function impCleanCtl(s) {
+  return String(s || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+}
+function impArLig(s) {
+  let t = String(s || '');
+  /* لام-ألف بيتحل مقلوب: االختبار -> الاختبار (سواب الأول والتاني) */
+  t = t.replace(/اال/g, 'الا');
+  /* ألف مكرّرة بجد: اا -> ا */
+  t = t.replace(/(^|[\s\u00A0\u060C؛.,:()\[\]\/-])اا/g, '$1ا');
+  /* لام ألف مكتوبة لام + ألف (شبكة أمان بعد NFKC) */
+  t = t.replace(/\u0644\u0671/g, '\u0644\u0627');
+  t = t.replace(/\u0640/g, '');
+  return t;
+}
+function impDirKind(s) {
+  if (/[\u0621-\u064A\uFE70-\uFEFF]/.test(s)) return 'rtl';
+  if (/[A-Za-z\u00C0-\u024F]/.test(s)) return 'ltr';
+  return 'n';
+}
+/* لصق أجزاء بترتيب منطقي مع شيل المسافة الزايدة جوه الكلمة */
+function impJoinItems(items) {
+  let out = '';
+  let prevEnd = null;
+  items.forEach(function (it) {
+    const gap = (prevEnd == null) ? null : Math.abs(it.x - prevEnd);
+    let t = it.s;
+    if (out && /[ ]$/.test(out) && gap != null && gap <= 1.5 && /^[\u0621-\u064A]/.test(t)) out = out.replace(/[ ]+$/, '');
+    out += t;
+    prevEnd = (it.x + (it.w || 0));
+  });
+  return out;
+}
+/* ترتيب أجزاء الخلية الواحدة: العربي منطقي من اليمين، اللاتيني والأرقام من الشمال */
+function impSegText(seg) {
+  /* seg جاي بترتيب x تنازلي (يمين -> شمال) */
+  const hasAr0 = seg.some(function (it) { return impDirKind(it.s) === 'rtl'; });
+  if (!hasAr0) {
+    return impJoinItems(seg.slice().sort(function (a, b) { return a.x - b.x; }))
+      .replace(/\s*([-\/])\s*/g, '$1');
+  }
+  const runs = [];
+  seg.forEach(function (it) {
+    const k = impDirKind(it.s);
+    let cur = runs[runs.length - 1];
+    if (!cur || (k !== 'n' && cur.kind !== 'n' && k !== cur.kind)) { cur = { kind: k, items: [] }; runs.push(cur); }
+    if (cur.kind === 'n' && k !== 'n') cur.kind = k;
+    cur.items.push(it);
+  });
+  const baseRTL = runs.some(function (r) { return r.kind === 'rtl'; });
+  const ordered = baseRTL ? runs : runs.slice().reverse();
+  return ordered.map(function (r) {
+    const items = (r.kind === 'rtl')
+      ? r.items
+      : r.items.slice().sort(function (a, b) { return a.x - b.x; });
+    return impJoinItems(items);
+  }).join('');
+}
+/* سطر PDF واحد: خلايا بالفراغات، وكل خلية بترتيب اتجاهها */
+function impPdfLineText(parts) {
+  parts.forEach(function (it) {
+    if (String(it.s || '') !== '\u0627\u0644') return;
+    const twin = parts.some(function (o) {
+      return o !== it && String(o.s || '') === '\u0627' && Math.abs((o.x || 0) - (it.x || 0)) < 0.5;
+    });
+    if (twin) it.s = '\u0644\u0627';
+  });
+  /* عنصر فيه أرقام ومسافات جواه (زي "2026 12 10") بيتقسم لتوكنز بمواضع تقديرية */
+  const flat = [];
+  parts.forEach(function (it) {
+    const t = String(it.s || '');
+    if (!/\d/.test(t) || !/\s/.test(t) || /[\u0621-\u064A]/.test(t)) { flat.push(it); return; }
+    const w = (it.w || 0), L = t.length || 1;
+    const re = /\S+/g; let m;
+    while ((m = re.exec(t))) {
+      flat.push({ x: (it.x || 0) + w * (m.index / L), w: w * (m[0].length / L), s: m[0] });
+    }
+  });
+  /* المسافة الوهمية: مسافة بتتراكب مع نص حقيقي في نفس السطر = مش مسافة */
+  const reals = flat.filter(function (it) { return !/^\s+$/.test(String(it.s || '')); });
+  const ps = flat.filter(function (it) {
+    const t = String(it.s || '');
+    const w = (it.w || 0);
+    if (!/^\s+$/.test(t)) return true;
+    if (w < 1.2) return false;
+    const a = (it.x || 0), b2 = a + w;
+    const over = reals.some(function (o) {
+      const oa = (o.x || 0), ob = oa + (o.w || 0);
+      return Math.min(b2, ob) - Math.max(a, oa) > 1;
+    });
+    return !over;
+  }).sort(function (a, b) { return b.x - a.x; });
+  const segs = [];
+  let cur = [], edgeR = null, edgeL = null, gap = null, prevAr = false;
+  ps.forEach(function (it) {
+    const x = it.x || 0, w = it.w || 0;
+    const isAr = impDirKind(it.s) === 'rtl';
+    let gp = null;
+    if (edgeR != null) gp = (isAr || prevAr) ? (edgeR - (x + w)) : (edgeL - (x + w));
+    const lim = (isAr || prevAr) ? 12 : 25;
+    if (gp != null && gp > lim) { segs.push({ items: cur, g: gap }); cur = []; gap = gp; edgeR = null; edgeL = null; }
+    cur.push(it);
+    edgeR = (edgeR == null) ? (x + w) : Math.min(edgeR, x + w);
+    edgeL = (edgeL == null) ? x : Math.min(edgeL, x);
+    prevAr = isAr;
+  });
+  if (cur.length) segs.push({ items: cur, g: gap });
+  const cells = segs.map(function (sg) { return { t: impSegText(sg.items), g: sg.g }; });
+  /* حرف عربي واحد في أول خلية وبعده مسافة = آخر حرف في الكلمة اللي قبلها */
+  for (let ci = 1; ci < cells.length; ci++) {
+    const m = String(cells[ci].t || '').match(/^([\u0621-\u064A])\s+/);
+    if (m) { cells[ci - 1].t = String(cells[ci - 1].t || '') + m[1]; cells[ci].t = String(cells[ci].t).slice(m[0].length); }
+  }
+  const joined = [];
+  cells.forEach(function (c) {
+    const last = joined[joined.length - 1];
+    /* لمّ الأجزاء الصغيرة اللي جواها الكلمة اتقسمت على مسافة واسعة (حروف عربي بس) */
+    if (last && /^[\u0621-\u064A]$/.test(c.t)) last.t += c.t;
+    else if (last && c.g != null && c.g <= 24 && /^[\u0621-\u064A\u064B-\u0652]{2,3}$/.test(c.t)) last.t += c.t;
+    else joined.push({ t: c.t, g: c.g });
+  });
+  return joined.map(function (c) {
+    return impArabicFix(impCleanCtl(c.t)).replace(/[ \t]{2,}/g, ' ').trim();
+  }).filter(function (c) { return c !== ''; });
+}
 function impTextToRows(text) {
   const lines = String(text || '').replace(/\r/g, '').split('\n').map(function (l) { return l.replace(/[ \t]+$/, ''); }).filter(function (l) { return l.trim(); });
   const split = function (l) {
-    return l.split(/\t+|\s{2,}|\s*[|;]\s*/).map(function (c) { return c.trim(); }).filter(function (c) { return c !== ''; });
+    return l.split(/\t+|\s{2,}|\s*[|;]\s*/).map(function (c) { return impArLig(c).trim(); }).filter(function (c) { return c !== ''; });
   };
   const rows = lines.map(split).filter(function (r) { return r.length > 1; });
   return rows;
@@ -8735,29 +8865,11 @@ async function impRead(file) {
       (cont.items || []).forEach(function (it) {
         const y = Math.round((it.transform && it.transform[5]) || 0);
         const x = (it.transform && it.transform[4]) || 0;
-        (byY[y] = byY[y] || []).push({ x: x, s: it.str });
+        (byY[y] = byY[y] || []).push({ x: x, w: (it.width || 0), s: impCleanCtl(it.str) });
       });
       Object.keys(byY).sort(function (a, b) { return b - a; }).forEach(function (y) {
-        const parts = byY[y].sort(function (a, b) { return b.x - a.x; });
-        const cells = [];
-        let cur = '', edge = null, curGap = null;
-        parts.forEach(function (pp) {
-          const s = String(pp.s || '');
-          const w = (pp.width || 0);
-          const gp = (edge == null) ? null : (edge - (pp.x + w));
-          if (gp != null && gp > 12) { cells.push({ t: cur, g: curGap }); cur = ''; edge = null; curGap = gp; }
-          cur += s;
-          const ne = pp.x + w;
-          edge = (edge == null) ? ne : Math.min(edge, ne);
-        });
-        if (cur.trim()) cells.push({ t: cur, g: curGap });
-        const joined = [];
-        cells.forEach(function (c) {
-          const last = joined[joined.length - 1];
-          if (last && c.g != null && c.g <= 16 && c.t.length <= 3 && !/\s/.test(c.t)) last.t += c.t;
-          else joined.push({ t: c.t, g: c.g });
-        });
-        const clean = joined.map(function (c) { return impArabicFix(c.t).replace(/\s+/g, ' ').trim(); }).filter(function (c) { return c !== ''; });
+        const parts = byY[y].slice();
+        const clean = impPdfLineText(parts);
         if (clean.length) lines.push(clean.join('\t'));
       });
     }
@@ -8850,6 +8962,325 @@ function impMapCols(head, f) {
   });
   return map;
 }
+
+/* ==================================================================
+   استيراد شغل الشركة القديم: صورة/PDF/وورد -> مستند مقنن + إجراء
+   ================================================================== */
+const LG_KINDS = [['form', 'نموذج'], ['procedure', 'إجراء'], ['work_instruction', 'تعليمات عمل'], ['record', 'سجل'], ['policy', 'سياسة']];
+let LG_ROWS = [], LG_SEL = null, LG_BUSY = false, LG_DEFAULTS = {};
+
+function lgKindName(k) { const x = LG_KINDS.filter(function (a) { return a[0] === k; })[0]; return x ? x[1] : 'نموذج'; }
+function lgDepts() { return allDepts().map(function (d) { return { code: d.code, name: d.name }; }); }
+function lgMsg(t) { const el = $('lgMsg'); if (el) el.textContent = t || ''; }
+
+async function lgLoad() {
+  if (!SB_ON || !CLOUD.company) { LG_ROWS = []; return; }
+  try { LG_ROWS = (await sbFetch('/rest/v1/qms_import_items?company_id=eq.' + CLOUD.company.id + '&select=*&order=created_at.desc&limit=200')) || []; }
+  catch (e) { LG_ROWS = []; }
+}
+
+function lgTextOf(res) {
+  if (Array.isArray(res)) return res.map(function (r) { return r.join('\t'); }).join('\n');
+  return String((res && res.text) || '');
+}
+
+async function lgUpload(itemId, file) {
+  const ses = sbSession();
+  if (!ses || !ses.access_token) throw new Error('مش داخل.');
+  const safe = String(file.name || 'file').replace(/[^\w.\-\u0600-\u06FF]/g, '_');
+  const path = CLOUD.company.id + '/' + itemId + '/' + safe;
+  const r = await fetch(SB_URL + '/storage/v1/object/qms-import/' + path, {
+    method: 'POST',
+    headers: { apikey: SB_KEY, Authorization: 'Bearer ' + ses.access_token, 'Content-Type': file.type || 'application/octet-stream', 'x-upsert': 'true' },
+    body: file
+  });
+  if (!r.ok) throw new Error('رفع الأصل فشل: ' + (await r.text()).slice(0, 120));
+  return path;
+}
+
+function lgRules(text, name) {
+  const t = String(text || '');
+  const hasTable = /\t/.test(t);
+  const proc = /(الغرض|النطاق|المسؤولية|الخطوات)/.test(t);
+  const pol = /(سياسة|التزام|نطاق التطبيق)/.test(t);
+  const kind = hasTable ? 'form' : (proc ? 'procedure' : (pol ? 'policy' : 'record'));
+  return { kind: kind, dept: '', confidence: 0.4, title: '', purpose: '', fields: [], cols: [], by: 'rules', model: null, needs: ['تصنيف بالقواعد — راجعه'] };
+}
+
+async function lgClassify(text, name) {
+  const ses = sbSession();
+  if (SB_ON && ses && ses.access_token) {
+    try {
+      const r = await fetch(SB_URL + '/functions/v1/qms-import-ai', {
+        method: 'POST',
+        headers: { apikey: SB_KEY, Authorization: 'Bearer ' + ses.access_token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'classify', text: String(text || '').slice(0, 12000), filename: name, departments: lgDepts() })
+      });
+      const j = await r.json();
+      if (j && j.ok) {
+        return { kind: j.kind, dept: j.dept, confidence: j.confidence, title: j.title, purpose: j.purpose, fields: j.fields || [], cols: j.cols || [], by: 'model', model: j.model, needs: j.needs_review || [] };
+      }
+    } catch (e) {}
+  }
+  return lgRules(text, name);
+}
+
+var LG_TAKEN = [];
+async function lgNextCode(dept) {
+  const d = String(dept || 'GEN').toUpperCase();
+  let n = 1;
+  try { n = parseInt(await sbFetch('/rest/v1/rpc/qms_next_doc_no', { method: 'POST', body: { p_company: CLOUD.company.id, p_dept: d, p_kind: 'F', p_take: 1 } }), 10) || 1; } catch (e) {}
+  const re = new RegExp('^' + d.replace(/[^A-Z0-9]/g, '') + '-F(\\d+)$');
+  const nums = [];
+  const grab = function (c) { const m = String(c || '').toUpperCase().match(re); if (m) nums.push(parseInt(m[1], 10)); };
+  allForms().forEach(function (f) { grab(f.code); });
+  (LG_ROWS || []).forEach(function (r) { grab(r.code); });
+  (LG_TAKEN || []).forEach(grab);
+  const maxUsed = nums.length ? Math.max.apply(null, nums) : 0;
+  const num = Math.max(n, maxUsed + 1);
+  const code = d + '-F' + ('000' + num).slice(-3);
+  LG_TAKEN.push(code);
+  return code;
+}
+
+async function lgAddFiles(files) {
+  const list = Array.prototype.slice.call(files || []);
+  if (!list.length) return;
+  if (LG_BUSY) { lgMsg('فيه ملفات بتتعالج — استنى شوية.'); return; }
+  LG_BUSY = true;
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      lgMsg('(' + (i + 1) + ' من ' + list.length + ') بقرا ' + f.name + ' ...');
+      let row = null;
+      try {
+        row = await sbFetch('/rest/v1/qms_import_items', {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: { company_id: CLOUD.company.id, filename: f.name, mime: f.type || '', bytes: f.size || 0, status: 'queued', detected_by: 'rules', answers: LG_DEFAULTS }
+        });
+        if (Array.isArray(row)) row = row[0];
+        if (!row || !row.id) throw new Error('مقدرتش أفتح صف الاستيراد.');
+        const path = await lgUpload(row.id, f);
+        lgMsg('بقرا محتوى ' + f.name + ' ...');
+        const res = await impRead(f);
+        const text = lgTextOf(res);
+        const rows = impTextToRows(text);
+        lgMsg('بصنّف ' + f.name + ' ...');
+        const cls = await lgClassify(text, f.name);
+        const dept = cls.dept || (rows.length ? '' : '');
+        const code = await lgNextCode(dept || 'GEN');
+        await sbFetch('/rest/v1/qms_import_items?id=eq.' + row.id, {
+          method: 'PATCH',
+          body: {
+            storage_path: path, sha: 'n' + text.length + '-' + (text.slice(0, 40).length),
+            detected_kind: cls.kind, detected_dept: dept, detected_by: cls.by, detected_model: cls.model || null,
+            confidence: cls.confidence == null ? null : cls.confidence, code: code, status: 'review',
+            payload: { text: text.slice(0, 20000), rows: rows, title: cls.title || '', purpose: cls.purpose || '', needs: cls.needs || [] }
+          }
+        });
+      } catch (e) {
+        lgMsg('فشل: ' + f.name + ' — ' + String((e && e.message) || e));
+        if (row && row.id) {
+          try { await sbFetch('/rest/v1/qms_import_items?id=eq.' + row.id, { method: 'PATCH', body: { status: 'failed', error: String((e && e.message) || e).slice(0, 300) } }); } catch (e2) {}
+        }
+      }
+    }
+    lgMsg('خلصت. راجع كل ملف وعدّل النوع أو القسم لو محتاج، وبعدين احفظ.');
+  } finally {
+    LG_BUSY = false;
+    await lgLoad();
+    lgPaint();
+  }
+}
+
+function lgStatusPill(st) {
+  const map = { queued: 'بانتظار', review: 'محتاج مراجعة', saved: 'اتحفظ', failed: 'فشل' };
+  return '<span class="pill">' + esc(map[st] || st) + '</span>';
+}
+
+function lgPaint() {
+  const host = $('lgList');
+  if (!host) return;
+  if (!LG_ROWS.length) { host.innerHTML = '<p class="mut">مفيش ملفات مستوردة لسه.</p>'; return; }
+  host.innerHTML = '<table class="tbl"><thead><tr><th>الملف</th><th>النوع</th><th>القسم</th><th>الكود</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+    LG_ROWS.map(function (r) {
+      return '<tr><td>' + esc(r.filename) + '</td><td>' + esc(lgKindName(r.detected_kind)) +
+        (r.detected_by === 'model' ? ' <span class="mut" style="font-size:11px">(موديل)</span>' : ' <span class="mut" style="font-size:11px">(قواعد)</span>') +
+        '</td><td>' + esc(r.detected_dept || '—') + '</td><td><bdi dir="ltr">' + esc(r.code || '—') + '</bdi></td><td>' +
+        lgStatusPill(r.status) + '</td><td><button class="btn s" data-lgopen="' + esc(r.id) + '">مراجعة</button></td></tr>';
+    }).join('') + '</tbody></table>';
+  Array.prototype.forEach.call(host.querySelectorAll('[data-lgopen]'), function (b) {
+    b.onclick = function () { LG_SEL = b.getAttribute('data-lgopen'); lgPanel(); };
+  });
+}
+
+function lgPanel() {
+  const host = $('lgPanel');
+  const it = LG_ROWS.filter(function (r) { return r.id === LG_SEL; })[0];
+  if (!host) return;
+  if (!it) { host.innerHTML = ''; return; }
+  const rows = (it.payload && it.payload.rows) || [];
+  const head = rows[0] || [];
+  const body = rows.slice(1);
+  const ans = it.answers || {};
+  host.innerHTML = '<div class="card"><h3 style="margin:0 0 8px">' + esc(it.filename) + '</h3>' +
+    '<div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
+    '<div><div class="mut" style="font-size:12px;margin-bottom:4px">الأصل — النص اللي اتقرأ من الملف (تقدر تصححه)</div>' +
+    '<textarea id="lgRaw" rows="12" style="width:100%;font-size:12px;line-height:1.7">' + esc(String((it.payload && it.payload.text) || '')) + '</textarea>' +
+    '<button class="btn s" id="lgReparse" style="margin-top:6px">حدّث التحويل من النص المعدّل</button></div>' +
+    '<div><div class="mut" style="font-size:12px;margin-bottom:4px">بعد التحويل</div>' +
+    '<div class="procprev" id="lgPreview" style="max-height:260px;overflow:auto">' +
+    (rows.length ? '<table class="tbl"><thead><tr>' + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      body.map(function (r) { return '<tr>' + head.map(function (_, i) { return '<td>' + esc(r[i] || '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>'
+      : '<p class="mut">مفيش جدول اتقرأ — النص هيتحفظ كمستند نصي.</p>') +
+    '</div></div></div>' +
+    '<div class="bar" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<label class="fl">النوع</label><select id="lgKind">' + LG_KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (it.detected_kind === k[0] ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select>' +
+    '<label class="fl">القسم</label><select id="lgDept"><option value="">—</option>' + lgDepts().map(function (d) { return '<option value="' + esc(d.code) + '"' + (it.detected_dept === d.code ? ' selected' : '') + '>' + esc(d.code + ' — ' + d.name) + '</option>'; }).join('') + '</select>' +
+    '<label class="fl">الكود</label><input id="lgCode" value="' + esc(it.code || '') + '" style="width:130px" />' +
+    '</div>' +
+    '<div class="bar" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
+    '<input id="lgOwner" placeholder="مين المسؤول" value="' + esc(ans.owner || '') + '" />' +
+    '<input id="lgSteps" placeholder="إيه الخطوات" value="' + esc(ans.steps || '') + '" />' +
+    '<input id="lgRecs" placeholder="إيه السجلات الناتجة" value="' + esc(ans.records || '') + '" />' +
+    '</div>' +
+    '<div class="bar" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button class="btn" id="lgSave">حفظ كمستند</button>' +
+    '<button class="btn s" id="lgProc">ولّد مسودة إجراء</button>' +
+    '<button class="btn s" id="lgDrop">شيل من القائمة</button>' +
+    '<span id="lgPmsg" class="mut" style="font-size:12px"></span></div></div>';
+
+  const pm = function (t) { const el = $('lgPmsg'); if (el) el.textContent = t || ''; };
+  $('lgReparse').onclick = function () {
+    const txt = $('lgRaw').value || '';
+    it.payload = Object.assign({}, it.payload || {}, { text: txt, rows: impTextToRows(txt) });
+    const rows2 = it.payload.rows || [];
+    const head2 = rows2[0] || [];
+    const body2 = rows2.slice(1);
+    const box = $('lgPreview');
+    if (box) {
+      box.innerHTML = rows2.length
+        ? '<table class="tbl"><thead><tr>' + head2.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+          body2.map(function (r) { return '<tr>' + head2.map(function (_, i) { return '<td>' + esc(r[i] || '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>'
+        : '<p class="mut">مفيش جدول اتقرأ — النص هيتحفظ كمستند نصي.</p>';
+    }
+    pm('اتحدّث التحويل من النص المعدّل — راجعه وبعدين احفظ.');
+  };
+  $('lgSave').onclick = function () { lgSave(it, pm); };
+  $('lgProc').onclick = function () { lgProc(it, pm); };
+  $('lgDrop').onclick = async function () {
+    try { await sbFetch('/rest/v1/qms_import_items?id=eq.' + it.id, { method: 'DELETE' }); } catch (e) {}
+    await lgLoad(); lgPaint(); $('lgPanel').innerHTML = '';
+  };
+}
+
+function lgBuildForm(it) {
+  const rows = (it.payload && it.payload.rows) || [];
+  const head = rows[0] || [];
+  const cols = (head.length ? head : ['البند', 'النتيجة']).map(function (h, i) { return { label: String(h || ('عمود ' + (i + 1))), key: 'c' + i }; });
+  const st = objOf(ST.settings) || {};
+  return {
+    id: 'lg-' + it.id, code: String($('lgCode').value || it.code || '').trim(),
+    title: (it.payload && it.payload.title) || String(it.filename || '').replace(/\.[a-z0-9]+$/i, ''),
+    dept: String($('lgDept').value || it.detected_dept || '').toUpperCase(),
+    std: [], scope: 'all', freq: '', freqK: 'other', ret: '', retY: 0, hdr: [], bdesc: (it.payload && it.payload.purpose) || '',
+    rev: (st.rev_default || '01'), revDate: todayISO(),
+    fields: [{ label: 'التاريخ', key: 'd1' }], cols: cols,
+    rows: { typical: Math.max(3, rows.length - 1), mode: 'rows' },
+    active: true,
+    legacy: { item: it.id, file: it.storage_path, name: it.filename, at: new Date().toISOString(), by: it.detected_by }
+  };
+}
+
+async function lgSave(it, pm) {
+  try {
+    const kind = String($('lgKind').value || it.detected_kind || 'form');
+    const dept = String($('lgDept').value || it.detected_dept || '').toUpperCase();
+    const code = String($('lgCode').value || it.code || '').trim();
+    const answers = { owner: $('lgOwner').value, steps: $('lgSteps').value, records: $('lgRecs').value };
+    const rawEl = $('lgRaw');
+    if (rawEl) {
+      const txt = rawEl.value || '';
+      it.payload = Object.assign({}, it.payload || {}, { text: txt, rows: impTextToRows(txt) });
+    }
+    let targetKind = 'forms', targetKey = '';
+    if (kind === 'form') {
+      const f = lgBuildForm(it);
+      f.code = code; f.dept = dept;
+      upsert(ST.forms, f);
+      targetKey = f.id;
+    } else {
+      const d = {
+        id: 'lg-' + it.id, type: 'GEN-99',
+        title: (it.payload && it.payload.title) || it.filename, no: code, issuer: '', date: todayISO(),
+        cadence: '', dept: dept, notes: String((it.payload && it.payload.purpose) || '').slice(0, 400),
+        files: [{ name: it.filename, path: it.storage_path }],
+        legacy: { item: it.id, kind: kind, at: new Date().toISOString() }
+      };
+      upsert(ST.docs, d);
+      targetKind = 'docs'; targetKey = d.id;
+    }
+    await sbFetch('/rest/v1/qms_import_items?id=eq.' + it.id, {
+      method: 'PATCH',
+      body: { status: 'saved', target_kind: targetKind, target_key: targetKey, detected_kind: kind, detected_dept: dept, code: code, answers: answers, payload: it.payload || {}, approved_by: (sbSession() || {}).user_id || null, approved_at: new Date().toISOString() }
+    });
+    if (pm) pm('اتحفظ — ' + (kind === 'form' ? 'نموذج ' + code : 'مستند ' + code));
+    await lgLoad(); lgPaint();
+  } catch (e) {
+    if (pm) pm('فشل الحفظ: ' + String((e && e.message) || e));
+  }
+}
+
+async function lgProc(it, pm) {
+  const ses = sbSession();
+  if (!SB_ON || !ses) { if (pm) pm('محتاج اتصال.'); return; }
+  if (pm) pm('بكتب المسودة...');
+  try {
+    const kind = String($('lgKind').value || it.detected_kind || 'form');
+    const form = { title: (it.payload && it.payload.title) || it.filename, code: String($('lgCode').value || it.code || ''), dept: String($('lgDept').value || it.detected_dept || '') , fields: ((it.payload && it.payload.rows && it.payload.rows[0]) || []), cols: [] };
+    const answers = { owner: $('lgOwner').value, steps: $('lgSteps').value, records: $('lgRecs').value };
+    const r = await fetch(SB_URL + '/functions/v1/qms-import-ai', {
+      method: 'POST',
+      headers: { apikey: SB_KEY, Authorization: 'Bearer ' + ses.access_token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'procedure', form: form, answers: answers, company: { name: coName(), departments: lgDepts() } })
+    });
+    const j = await r.json();
+    if (!j || !j.ok) throw new Error((j && (j.error || j.message)) || 'فشل التوليد');
+    const secs = procFromText(j.text);
+    const fid = 'lg-' + it.id;
+    const f = allForms().filter(function (x) { return x.id === fid; })[0];
+    if (f) upsert(ST.forms, Object.assign({}, f, { proc: { ar: secs, en: [], edited: false } }));
+    else upsert(ST.forms, Object.assign(lgBuildForm(it), { proc: { ar: secs, en: [], edited: false } }));
+    if (pm) pm('المسودة جاهزة — افتح النموذج وشوفها وعدّلها.');
+  } catch (e) {
+    if (pm) pm('فشل: ' + String((e && e.message) || e));
+  }
+}
+
+function legacyPage() {
+  const app = $('app');
+  if (!app) return;
+  app.innerHTML =
+    '<div class="bar"><button class="btn s" onclick="go(\'home\')">رجوع</button></div>' +
+    '<h2>استيراد شغل الشركة القديم</h2>' +
+    '<p class="mut" style="font-size:12px">ارفع نماذج وإجراءات الأقسام القديمة (صورة أو PDF أو وورد أو إكسل). النظام بيقرا المحتوى، بيصنّف نوعه، بيديله كود من النظام، وبيعرضه قبل الحفظ. الأصل بيتحفظ مرفق للمراجعة.</p>' +
+    '<div class="card"><label class="fl">الملفات</label>' +
+    '<input type="file" id="lgFile" multiple accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.png,.jpg,.jpeg,.webp" />' +
+    '<div class="bar" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+    '<input id="lgDOwner" placeholder="المسؤول الافتراضي (لكل الملفات)" />' +
+    '<input id="lgDSteps" placeholder="الخطوات الافتراضية" />' +
+    '<input id="lgDRecs" placeholder="السجلات الناتجة الافتراضية" />' +
+    '</div><p id="lgMsg" class="mut" style="font-size:12px"></p></div>' +
+    '<div id="lgList"></div><div id="lgPanel"></div>';
+  LG_TAKEN = [];
+  $('lgFile').onchange = function (ev) {
+    LG_DEFAULTS = { owner: $('lgDOwner').value || '', steps: $('lgDSteps').value || '', records: $('lgDRecs').value || '' };
+    lgAddFiles(ev.target.files);
+  };
+  lgLoad().then(function () { lgPaint(); });
+}
+
 function importPage() {
   const app = $('app');
   if (!isManager()) {
