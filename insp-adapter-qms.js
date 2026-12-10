@@ -135,8 +135,18 @@
     };
   }
 
+  /* الشركة: الأبلكيشن بيعرّف CLOUD كـ const في سكربت الصفحة، فمش موجودة على window.
+     لازم نسأل عنها كاسم مباشر الأول، وبعدين نرجع لـ root.CLOUD (للاختبارات والبناء القديم). */
+  function cloudCompany() {
+    try {
+      if (typeof CLOUD !== 'undefined' && CLOUD && CLOUD.company) return CLOUD.company;
+    } catch (e) {}
+    try { return (root.CLOUD && root.CLOUD.company) || null; } catch (e) { return null; }
+  }
+
   function companyId() {
-    return (root.CLOUD && root.CLOUD.company && root.CLOUD.company.id) || null;
+    var c = cloudCompany();
+    return (c && c.id) || null;
   }
 
   /* صف واحد في insp_evidence. أي فشل بيخلي الصف «مستني» (pending) وبيتبعت تاني
@@ -250,11 +260,11 @@
      اتأكدت من الكود الحقيقي: CLOUD.company.logo موجود، وcoLogo() = company.logo || ST.settings.logo */
   function coName() {
     try { if (typeof root.coName === 'function') return root.coName() || ''; } catch (e) {}
-    try { return (root.CLOUD && root.CLOUD.company && root.CLOUD.company.name) || ''; } catch (e) { return ''; }
+    try { var c = cloudCompany(); return (c && c.name) || ''; } catch (e) { return ''; }
   }
   function coLogo() {
     try { if (typeof root.coLogo === 'function') return root.coLogo() || ''; } catch (e) {}
-    try { return (root.CLOUD && root.CLOUD.company && root.CLOUD.company.logo) || ''; } catch (e) { return ''; }
+    try { var c = cloudCompany(); return (c && c.logo) || ''; } catch (e) { return ''; }
   }
 
   function snapshots() {
@@ -287,7 +297,7 @@
   /* دفع الكتالوج لجدول insp_catalog. لو مفيش جلسة أو حصل خطأ، الشغل بيكمل على الجهاز
      وبترجع synced:false — مش بنضيّع شغل المدير عشان الشبكة. */
   function pushCatalog(cat) {
-    var co = root.CLOUD && root.CLOUD.company && root.CLOUD.company.id;
+    var co = companyId();
     if (!co || typeof root.sbFetch !== 'function') return Promise.resolve({ synced: false, why: 'local' });
     var rows = [];
     (cat.authorities || []).forEach(function (a) {
@@ -309,19 +319,58 @@
       .catch(function (e) { return { synced: false, why: (e && e.message) || 'خطأ' }; });
   }
 
+  /* سحب الكتالوج من السيرفر: لو المدير عدّل القوايم من جهاز تاني، بتظهر هنا.
+     لو مفيش صفوف على السيرفر، بنسيب الكتالوج اللي في البناء زي ما هو. */
+  function pullCatalog() {
+    var co = companyId();
+    if (!co || typeof root.sbFetch !== 'function') return Promise.resolve(false);
+    return root.sbFetch('/rest/v1/insp_catalog?select=kind,rec_key,data&company_id=eq.' + co)
+      .then(function (rows) {
+        if (!rows || !rows.length) return false;
+        var auth = [], cls = [], items = {};
+        rows.forEach(function (r) {
+          if (r.kind === 'authority') auth.push(r.data);
+          else if (r.kind === 'checklist') cls.push(r.data);
+          else if (r.kind === 'item') {
+            var cid = String(r.rec_key).split(':')[0];
+            (items[cid] = items[cid] || []).push(r.data);
+          }
+        });
+        if (!cls.length) return false;
+        cls.forEach(function (c) {
+          var list = items[c.id] || [];
+          list.sort(function (a, b) { return (a.no || 0) - (b.no || 0); });
+          c.items = list;
+        });
+        var base = root.INSP_CATALOG || {};
+        var cat = {};
+        for (var k in base) { cat[k] = base[k]; }
+        cat.authorities = auth.length ? auth : (base.authorities || []);
+        cat.checklists = cls;
+        safe(function () { root.localStorage.setItem((root.PFX || '') + 'insp:catalog', JSON.stringify(cat)); });
+        return true;
+      }).catch(function () { return false; });
+  }
+
   function mountEditor(host, opts) {
     opts = opts || {};
     if (!root.InspEditor) return null;
-    var ix = codesIndex();
-    return root.InspEditor.mount(host, {
-      catalog: catalogCurrent(),
-      formCodes: ix.forms,
-      docCodes: ix.docs,
-      onSave: function (cat) {
-        var r = saveCatalog(cat);
-        if (opts.onSaved) opts.onSaved(cat, r);
-      }
-    });
+    var paint = function () {
+      var ix = codesIndex();
+      host.innerHTML = '';
+      return root.InspEditor.mount(host, {
+        catalog: catalogCurrent(),
+        formCodes: ix.forms,
+        docCodes: ix.docs,
+        onSave: function (cat) {
+          var r = saveCatalog(cat);
+          if (opts.onSaved) opts.onSaved(cat, r);
+        }
+      });
+    };
+    var h = paint();
+    pullCatalog().then(function (changed) { if (changed) h = paint(); });
+    return h;
   }
 
   /* نقطة الدخول: بتركب شاشة الجاهزية جوه صفحة insp الحالية */
@@ -345,8 +394,12 @@
     syncEvidence().then(function (changed) {
       if (changed && handle && handle.refresh) handle.refresh({ data: data() });
     });
+    /* سحب الكتالوج المعدّل من جهاز تاني */
+    pullCatalog().then(function (changed) {
+      if (changed && handle && handle.refresh) handle.refresh({ catalog: catalogCurrent() });
+    });
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, mountEditor: mountEditor, catalogCurrent: catalogCurrent, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);
