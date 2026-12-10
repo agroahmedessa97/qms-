@@ -2011,6 +2011,25 @@ function chainMine(rec) {
   if (st.role && mine.role !== st.role && !isDeptMgr(mine)) return false;
   return true;
 }
+async function chainFresh(rec) {
+  /* القراءة من السيرفر قبل أي اعتماد: لو السجل اتحرك، مفيش كتابة */
+  try {
+    if (!(SB_ON && sbSession() && CLOUD.company)) return { ok: true, rev: (rec.chain_rev || 0) };
+    const rows = await sbFetch('/rest/v1/qms_records?select=rec_key,data&company_id=eq.' + CLOUD.company.id +
+      '&kind=eq.rec&rec_key=eq.' + encodeURIComponent(rec.id), { method: 'GET' });
+    const row = (rows && rows[0]) || null;
+    if (!row) return { ok: false, why: 'السجل مش موجود على السيرفر — أعد التحميل.' };
+    const srv = row.data || {};
+    const sr = Number(srv.chain_rev || 0), mine = Number(rec.chain_rev || 0);
+    const sameChain = JSON.stringify(srv.chain || null) === JSON.stringify(rec.chain || null);
+    if (sr !== mine || !sameChain) {
+      return { ok: false, why: 'السجل اتحرك بعد ما فتحته — فيه خطوة اتاخدت من حد تاني. اعمله تحديث وشوف الخطوة الحالية.', srv: srv };
+    }
+    return { ok: true, rev: sr };
+  } catch (e) {
+    return { ok: false, why: 'مش قادر أتأكد من نسخة السجل على السيرفر — مش هحفظ من غير تأكيد.' };
+  }
+}
 async function chainAct(id, action, note) {
   const r = recById(id);
   if (!r) return;
@@ -2020,6 +2039,21 @@ async function chainAct(id, action, note) {
   if (i < 0) { toast('مفيش خطوة مفتوحة على السجل ده.', 'err'); return; }
   try { await qmsMembers(); } catch (e) {}
   if (!chainMine(r)) { toast('الخطوة دي على إدارة ' + deptName(ch[i].dept) + '.', 'err'); return; }
+  const fresh = await chainFresh(r);
+  if (!fresh.ok) {
+    toast(fresh.why, 'err');
+    /* تحديث السجل نفسه من السيرفر، مش مزامنة عامة — عشان الشاشة تورّي الخطوة الحقيقية */
+    try {
+      const rows = await sbFetch('/rest/v1/qms_records?select=rec_key,data&company_id=eq.' + CLOUD.company.id +
+        '&kind=eq.rec&rec_key=eq.' + encodeURIComponent(r.id), { method: 'GET' });
+      if (rows && rows[0] && rows[0].data) {
+        const live = Object.assign({ id: rows[0].rec_key }, rows[0].data);
+        upsert(ST.recs, live);
+        try { render(); } catch (e) {}
+      }
+    } catch (e) {}
+    return;
+  }
   const me = ((sbSession() || {}).email || '').toLowerCase();
   const mine = __memA.filter(function (m) { return m.email === me; })[0] || {};
   const sig = { name: (mine.name || mine.email || ''), email: mine.email || '', role: mine.role || '', dept: mine.dept || '', at: new Date().toISOString(), code: (mine.sig_code || '') };
@@ -2048,6 +2082,7 @@ async function chainAct(id, action, note) {
     }
   }
   r.chain = ch;
+  r.chain_rev = Number(fresh.rev || r.chain_rev || 0) + 1;
   upsert(ST.recs, r); syEnqueue(); schedulePush();
   try { qmsLog(r.id, action === 'approve' ? 'chain-approve' : 'chain-reject', { step: i, label: st.label, note: note || '' }); } catch (e) {}
   toast(action === 'approve' ? ('اتعتمدت خطوة: ' + st.label) : ('اترجع للخطوة السابقة بسبب: ' + (note || '—')), 'ok');
@@ -2682,6 +2717,30 @@ function syArmRetry(ms) {
     try { if (navigator.onLine && sbSession() && CLOUD.company) syFlush(); } catch (e) {}
   }, Math.max(800, ms || 1500));
 }
+/* الكتابة على السيرفر: تعديل لو الصف موجود، وإنشاء لو مش موجود.
+   مش بنستخدم ON CONFLICT DO UPDATE: RLS بيرفضها لعضو إدارة وهو بيكتب سجل إدارته تانية،
+   مع إن التعديل العادي على نفس الصف مسموح. عشان كده بنفصل الحالتين. */
+async function sbPutRow(rco, kind, rec_key, data) {
+  /* إنشاء الأول (من غير ON CONFLICT، ومن غير RETURNING)، ولو الصف موجود السيرفر بيرد 409 فبنعدّل.
+     مش بنستخدم return=representation: قراءة الصف بعد الكتابة محتاجة صلاحية قراءة عليه،
+     وعضو إدارة مش من حقه يقرا السجل بعد ما اتحوّل لإدارة تانية — مع إن تعديله نفسه مسموح. */
+  const path = '/rest/v1/qms_records?company_id=eq.' + encodeURIComponent(rco) +
+    '&kind=eq.' + encodeURIComponent(kind) + '&rec_key=eq.' + encodeURIComponent(rec_key);
+  try {
+    await sbFetch('/rest/v1/qms_records', {
+      method: 'POST',
+      headers: { 'Prefer': 'return=minimal' },
+      body: [{ company_id: rco, kind: kind, rec_key: rec_key, data: data, deleted: false }]
+    });
+    return 'new';
+  } catch (e) {
+    if ((e && e.status) === 409) {
+      await sbFetch(path, { method: 'PATCH', headers: { 'Prefer': 'return=minimal' }, body: { data: data, deleted: false } });
+      return 'upd';
+    }
+    throw e;
+  }
+}
 async function syFlush() {
   if (!SB_ON) { setSaveState('local'); return { pushed: 0 }; }
   if (SY_BUSY) { if (Date.now() - (SY_BUSY_AT || 0) < 45000) return { busy: true }; SY_BUSY = false; }
@@ -2709,11 +2768,7 @@ async function syFlush() {
           syTombDel(rec.id);
           continue;
         }
-        await sbFetch('/rest/v1/qms_records?on_conflict=company_id,kind,rec_key', {
-          method: 'POST',
-          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-          body: [{ company_id: rco, kind: rec.kind, rec_key: rec.rec_key, data: rec.data, deleted: false }]
-        });
+        await sbPutRow(rco, rec.kind, rec.rec_key, rec.data);
         pushed++;
       } catch (e) {
         const st = (e && e.status) || 0;
