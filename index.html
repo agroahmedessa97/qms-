@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-108">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-109">
 </head>
 
 <body>
@@ -5783,27 +5783,35 @@ async function attDataUrl(path){
   }catch(e){ return ''; }
 }
 async function attPrintAppend(rec){
-  const list=attList(rec); if(!list.length) return;
-  const area=$('printarea'); if(!area) return;
-  const sheets=area.querySelectorAll('.sheet'); if(!sheets.length) return;
+  const list=attList(rec);
+  const area=$('printarea');
+  if(!area){ console.warn('[print] مفيش printarea — المرفقات مش هتطبع'); return; }
+  if(!list.length) return;
+  const sheets=area.querySelectorAll('.sheet');
+  if(!sheets.length){ console.warn('[print] مفيش ورقة في printarea — المرفقات مش هتطبع'); return; }
   const imgs=[];
   for(let i=0;i<list.length && i<5;i++){
     const a=list[i];
     const du=/^image\//.test(String(a.m||'')) ? await attDataUrl(a.p) : '';
     imgs.push({a:a,du:du});
   }
-  const box=sheets[sheets.length-1].querySelector('.sh-doc');
-  if(!box) return;
-  const div=document.createElement('div');
-  div.className='sh-block';
-  div.innerHTML='<h4>الإثبات والمرفقات</h4>'+
+  const co=(typeof CLOUD!=='undefined' && CLOUD.company && CLOUD.company.name) ? CLOUD.company.name : '';
+  const sh=document.createElement('div');
+  sh.className='sheet';
+  sh.setAttribute('dir','rtl');
+  sh.innerHTML='<div style="padding:10mm 10mm 14mm;font-family:Cairo,Arial,sans-serif;font-size:11px;color:#000">'+
+    '<div style="font-size:9px;color:#555">'+esc(co)+'</div>'+
+    '<h3 style="margin:2px 0 6px;border-bottom:2px solid #000;padding-bottom:3px">الإثبات والمرفقات</h3>'+
+    '<div style="font-size:10px;margin-bottom:6px">السجل: <b>'+esc(rec.code||'')+'</b>'+(rec.no?(' • رقم '+esc(rec.no)):'')+(rec.date?(' • '+esc(rec.date)):'')+'</div>'+
     imgs.map(function(x){
-      return '<div style="margin:4px 0"><b>'+esc(x.a.n||'ملف')+'</b> <span style="font-size:8px;color:#555">'+esc(attExt(x.a.m))+' • '+esc(attSize(x.a.s))+'</span>'+
-        (x.du?'<div><img src="'+x.du+'" style="max-width:100%;max-height:120mm;border:1px solid #ccc;margin-top:3px"></div>':'')+'</div>';
+      return '<div style="margin:6px 0"><b>'+esc(x.a.n||'ملف')+'</b> <span style="font-size:8px;color:#555">'+esc(attExt(x.a.m))+' • '+esc(attSize(x.a.s))+'</span>'+
+        (x.du?'<div><img src="'+x.du+'" style="max-width:100%;max-height:150mm;border:1px solid #ccc;margin-top:3px"></div>':'<div style="font-size:9px;color:#555">(ملف مش صورة — مرفق في النظام باسمه)</div>')+'</div>';
     }).join('')+
-    (list.length>imgs.length ? '<div style="font-size:9px">و'+(list.length-imgs.length)+' مرفقات أخرى في النظام — راجع السجل '+esc(rec.no||rec.id||'')+'</div>' : '');
-  box.appendChild(div);
+    (list.length>imgs.length ? '<div style="font-size:9px">و'+(list.length-imgs.length)+' مرفقات أخرى في النظام — راجع السجل '+esc(rec.no||rec.id||'')+'</div>' : '')+
+    '</div>';
+  area.appendChild(sh);
 }
+
 
 /* ---------- طباعة سجل معبّى ---------- */
 function printRec(id) {
@@ -8884,7 +8892,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-108';
+window.QMS_BUILD = '2026-12-10-109';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -11687,11 +11695,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-108"></script>
-<script src="insp-print.js?v=2026-12-10-108"></script>
-<script src="insp-screen.js?v=2026-12-10-108"></script>
-<script src="insp-catalog.js?v=2026-12-10-108"></script>
-<script src="insp-editor.js?v=2026-12-10-108"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-108"></script>
+<script src="insp-engine.js?v=2026-12-10-109"></script>
+<script src="insp-print.js?v=2026-12-10-109"></script>
+<script src="insp-screen.js?v=2026-12-10-109"></script>
+<script src="insp-catalog.js?v=2026-12-10-109"></script>
+<script src="insp-editor.js?v=2026-12-10-109"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-109"></script>
 <script src="qms-sync.js"></script>
 </body></html>

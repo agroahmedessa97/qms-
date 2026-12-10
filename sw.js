@@ -1,7 +1,7 @@
 /* منظومة إدارة الجودة — العمل دون اتصال
    الملف ده مابيعتمدش على أي مسار ثابت: بياخد مساره من self.registration.scope،
    فبيشتغل من أي مجلد وعلى أي هوست. */
-const CACHE = 'qms-2026-12-10-108';
+const CACHE = 'qms-2026-12-10-109';
 const BASE = new URL('./', self.registration.scope).href;
 
 self.addEventListener('install', (e) => {
