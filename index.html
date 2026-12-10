@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-112">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-113">
 </head>
 
 <body>
@@ -4395,6 +4395,15 @@ let _draft = null;
 
 function delRec(id) {
   const _r = allRecs().filter(function (r) { return r.id === id; })[0];
+  /* السجل المعتمد والمقفول مبيتحذفش: الحذف كان بيتم على الجهاز وبيسيب الصف على السيرفر */
+  if (_r && _r.locked) {
+    qmsDialog({
+      title: 'مش هيتحذف — السجل معتمد ومقفول',
+      bodyHtml: 'السجل <b>' + esc(recLabel(_r)) + '</b> معتمد ومقفول، وده دليل — مش بيتحذف من السيرفر. لو لازم يتشال: افتح السجل، اعمل «إعادة فتح» (وبيسجّل مين فتحه وامتى)، وبعدها احذفه.',
+      ok: 'تمام'
+    });
+    return;
+  }
   qmsDialog({
     title: 'حذف سجل',
     bodyHtml: 'هيتشال السجل <b>' + esc(recLabel(_r)) + '</b> من الشاشات، ويروح سلة المحذوفات 48 ساعة. مسؤول النظام يقدر يرجّعه قبل كده.',
@@ -4405,6 +4414,7 @@ function delRec(id) {
 function delRecDo(id) {
   let _gone = null;
   try { _gone = allRecs().filter(function (r) { return r.id === id; })[0] || null; } catch (e) {}
+  if (_gone && _gone.locked) { toast('السجل معتمد ومقفول — مش هيتحذف. افتحه الأول.', 'err'); return; }
   try {
     if (_gone && Array.isArray(_gone.attachments) && _gone.attachments.length && typeof cloudDel === 'function') {
       _gone.attachments.forEach(function (a) { try { Promise.resolve(cloudDel(a.p)).catch(function(){}); } catch (e) {} });
@@ -9127,7 +9137,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-112';
+window.QMS_BUILD = '2026-12-10-113';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -11930,11 +11940,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-112"></script>
-<script src="insp-print.js?v=2026-12-10-112"></script>
-<script src="insp-screen.js?v=2026-12-10-112"></script>
-<script src="insp-catalog.js?v=2026-12-10-112"></script>
-<script src="insp-editor.js?v=2026-12-10-112"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-112"></script>
+<script src="insp-engine.js?v=2026-12-10-113"></script>
+<script src="insp-print.js?v=2026-12-10-113"></script>
+<script src="insp-screen.js?v=2026-12-10-113"></script>
+<script src="insp-catalog.js?v=2026-12-10-113"></script>
+<script src="insp-editor.js?v=2026-12-10-113"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-113"></script>
 <script src="qms-sync.js"></script>
 </body></html>
