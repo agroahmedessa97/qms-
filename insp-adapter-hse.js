@@ -182,7 +182,9 @@
     var strictOn = (norm.strict || []).indexOf(store) >= 0;
     var miss = strictOn ? missingRequired(store, rec) : [];
     if (miss.length) complete = false;
+    var ed = (editsFor(store, id) || null);
     return {
+      edited: ed,
       missing: miss,
       partialWhy: miss.length ? ('ناقص: ' + miss.map(function (k) { return (FIELD_LABEL && FIELD_LABEL[k]) || k; }).join('، ')) : null,
       id: String(id || (store + ':' + at)),
@@ -197,6 +199,55 @@
       by: (rec && (rec.by || rec.who)) || null,
       url: null,
       meta: { store: store, raw: null }
+    };
+  }
+
+  /* ---------- أثر التعديل ----------
+     اللي بيفتح السجل لازم يشوف إنه اتعدّل ومين عدّله، مش محتاج يفتح سجل
+     تغييرات منفصل. بنقرا التعديلات من مكانها في التطبيق: دالة hseEditLog
+     لو موجودة، وإلا سجل التغييرات 'log/audit' بحقول insp-repair، وإلا
+     مفتاح 'insp/edits'. */
+  var _editCache = null;
+  function editRows() {
+    if (_editCache) return _editCache;
+    try {
+      if (typeof root.hseEditLog === 'function') {
+        var v = root.hseEditLog();
+        if (v) return (_editCache = listOf(v));
+      }
+    } catch (e) {}
+    var fromAudit = listOf(readStore('log/audit')).filter(function (r) {
+      return r && (r.kind === 'insp-repair' || r.type === 'insp-repair');
+    });
+    if (fromAudit.length) return (_editCache = fromAudit);
+    return (_editCache = listOf(readStore('insp/edits')));
+  }
+
+  /* التاريخ بالعربي: الأرقام والشرطات في سطر عربي بتتقلب بصرياً، فبنكتب الشهر باسمه */
+  function arDate(v) {
+    try {
+      var d = new Date(v);
+      if (isNaN(d.getTime())) return String(v);
+      return d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' });
+    } catch (e) { return String(v); }
+  }
+
+  /* آخر تعديل على سجل معيّن، أو null */
+  function editsFor(store, id) {
+    var rows = editRows().filter(function (r) {
+      return r && String(r.store) === String(store) && String(r.id) === String(id);
+    });
+    if (!rows.length) return null;
+    var last = rows[rows.length - 1];
+    var changed = Object.keys(last.changes || {});
+    return {
+      by: last.by || '',
+      at: last.at || null,
+      changes: last.changes || {},
+      changed: changed,
+      text: 'اتعدّل بواسطة ' + (last.by || 'مش مكتوب') +
+        (last.at ? ' في ' + arDate(last.at) : '') +
+        (changed.length ? ' — اللي اتغير: ' + changed.map(function (k) { return FIELD_LABEL[k] || k; }).join('، ') : '')
     };
   }
 
@@ -289,6 +340,7 @@
   function data(opts) {
     opts = opts || {};
     norm.strict = opts.strict || [];        /* افتراضي: مفيش شد على أي نوع */
+    _editCache = null;                      /* التعديلات بتتقرا مرة في كل سحب */
     var stores = opts.stores || Object.keys(FIELDS);
     var records = [];
     stores.forEach(function (st) {
@@ -347,6 +399,7 @@
     mountApp: mountApp,
     /* للتوثيق والتسليم: خريطة الحقول زي ما هي */
     repairPlan: repairPlan,
+    editsFor: editsFor,
     applyRepair: applyRepair,
     FIELD_LABEL: FIELD_LABEL,
     REQUIRED: REQUIRED,

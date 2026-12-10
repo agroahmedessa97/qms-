@@ -218,6 +218,7 @@
         (ctx.canEdit ? '<div style="margin-top:8px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
           '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
         repairCell(it, ctx) +
+        editLine(it) +
         evCell(ctx, run.checklistId || ctx.checklistId, it.no) +
       '</div>' +
     '</div>';
@@ -247,6 +248,7 @@
           (ctx.canEdit ? '<div style="margin-top:6px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
             '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
           repairCell(it, ctx) +
+          editLine(it) +
           evCell(ctx, checklist.id, it.no) +
           '</div></div>';
       });
@@ -525,6 +527,13 @@
     return b || null;
   }
 
+  /* سطر واحد يقول إن السجل اتعدّل ومين عدّله — من غير ما حد يفتح سجل تغييرات */
+  function editLine(it) {
+    var b = (it.bindings || []).filter(function (x) { return x && x.edited; })[0];
+    if (!b) return '';
+    return '<div class="insp-sub" style="margin-top:4px;color:#475467">' + esc(b.edited.text || '') + '</div>';
+  }
+
   function repairCell(it, ctx) {
     if (!ctx.on || !ctx.on.repair) return '';
     var b = repairTarget(it);
@@ -546,8 +555,8 @@
       '<h4>استكمال السجل الناقص</h4>' +
       '<div class="insp-sub" style="margin-bottom:8px">املأ اللي ناقص، واكتب اسمك. التعديل بيتسجل باسمك ووقته وإيه اللي اتغير.</div>' +
       fields +
-      '<label>اسم اللي عدّل</label><input id="insp-repair-by" placeholder="الاسم">' +
-      '<div class="insp-sub" id="insp-repair-msg" style="margin-top:6px">من غير اسم، التعديل ما بيتحفظش.</div>' +
+      '<label>اسم اللي عدّل</label><input id="insp-repair-by" placeholder="اسمك أنت">' +
+      '<div class="insp-sub" id="insp-repair-msg" style="margin-top:6px">اكتب اسمك أنت — اللي بيكمّل السجل مش بالضرورة صاحب الحساب. من غير اسم، التعديل ما بيتحفظش.</div>' +
       '<div class="insp-dlg-act">' +
         '<button class="insp-btn primary" data-ok="1">حفظ التعديل</button>' +
         '<button class="insp-btn ghost" data-cancel="1">إلغاء</button>' +

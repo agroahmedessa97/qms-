@@ -90,6 +90,7 @@
       meta: r.meta || null,
       /* السجل الناقص بيحمل معاه مين هو وناقص إيه، عشان الشاشة تقدر تستكمله */
       store: r.store || null,
+      edited: r.edited || null,
       missing: r.missing || null,
       partialWhy: r.partialWhy || null
     };
@@ -177,6 +178,7 @@
         out.state = STATE.COVERED;
         out.ids = done.slice(0, 5).map(function (r) { return r.id; });
         out.why = 'سجل ' + binding.code + ' بتاريخ ' + fmtDate(done[0].at);
+        out.edited = done[0].edited || null;
       } else if (hits.length) {
         out.state = STATE.PARTIAL;
         out.ids = hits.slice(0, 5).map(function (r) { return r.id; });
@@ -185,6 +187,7 @@
         /* السجل الناقص لازم يبقى قابل للاستكمال: مين السجل، وناقص إيه بالظبط */
         out.recId = p.id || null;
         out.store = p.store || null;
+        out.edited = p.edited || null;
         out.missing = p.missing || null;
       } else {
         out.state = STATE.MISSING;
