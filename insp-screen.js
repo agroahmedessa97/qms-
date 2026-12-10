@@ -175,11 +175,13 @@
       ' title="' + esc(f.name || '') + '">عرض المرفق</button>';
   }
 
-  /* مرفق فشل رفعه: لازم يتقال، مش يختفي */
+  /* مرفق فشل رفعه: لازم يتقال، مش يختفي. الفشل مش إثبات، فمش بيتحفظ
+     في صفوف الإثبات — بيتسجل في خريطة الفشل لوحدها. */
   function evErrOf(ctx, id, no) {
-    var m = (ctx.data && ctx.data.manual) || {};
-    var e = m[id + ':' + no];
-    return !!(e && e.fileError);
+    var k = id + ':' + no;
+    var e = ((ctx.data && ctx.data.manual) || {})[k];
+    if (e && e.fileError) return true;
+    return !!((ctx.data && ctx.data.fails) || {})[k];
   }
 
   function evCell(ctx, id, no) {

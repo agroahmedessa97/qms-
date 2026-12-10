@@ -129,6 +129,7 @@
       formFreq: m.freq,
       formTitles: m.titles,
       manual: manualMap(),
+      fails: failMap(),
       itemNotes: itemNotes(),
       stalePending: stalePending(),
       noLogo: !coLogo()
@@ -192,14 +193,25 @@
       return root.sbFetch('/rest/v1/insp_evidence?select=kind,rec_key,data&company_id=eq.' + co + '&deleted=eq.false');
     }).then(function (rows) {
       var man = manualMap(), na = itemNotes(), changed = false;
+      var seen = {};
       (rows || []).forEach(function (r) {
         var tgt = r.kind === 'manual' ? man : (r.kind === 'na' ? na : null);
         if (!tgt) return;
+        seen[r.kind + '|' + r.rec_key] = 1;
         var cur = tgt[r.rec_key];
         var t1 = cur && cur.at ? Date.parse(cur.at) : 0;
         var t2 = r.data && r.data.at ? Date.parse(r.data.at) : 0;
         if (cur && cur.pending) return;           /* المستني على الجهاز بيكسب */
         if (!cur || t2 > t1) { tgt[r.rec_key] = r.data; changed = true; }
+      });
+      /* السيرفر هو الحقيقة: صف على الجهاز مش موجود على السيرفر (اتشال هناك)
+         بيتشال من الجهاز. ده اللي بيمنع الأخضر الكداب يفضل على الشاشة. */
+      [['manual', man], ['na', na]].forEach(function (pair) {
+        Object.keys(pair[1]).forEach(function (k) {
+          var v = pair[1][k];
+          if (v && v.pending) return;             /* لسه ما وصلش، مش شغلتنا */
+          if (!seen[pair[0] + '|' + k]) { delete pair[1][k]; changed = true; }
+        });
       });
       safe(function () {
         root.localStorage.setItem((root.PFX || '') + 'insp:evidence', JSON.stringify(man));
@@ -288,6 +300,24 @@
     }).catch(function () { return ''; });
   }
 
+  /* فشل رفع المرفق: مش إثبات، فمش بيتحفظ في insp:evidence خالص.
+     بيتسجل في مكانه عشان الشاشة تقول للمستخدم يحاول تاني، وبيتشال أول ما ينجح رفع. */
+  function failKey() { return (root.PFX || '') + 'insp:fail'; }
+  function failMap() {
+    var o = {};
+    try { o = JSON.parse(root.localStorage.getItem(failKey()) || '{}') || {}; } catch (e) { o = {}; }
+    return o;
+  }
+  function noteFail(k) {
+    var m = failMap();
+    m[k] = { at: new Date().toISOString(), why: 'المرفق ما اترفعش' };
+    safe(function () { root.localStorage.setItem(failKey(), JSON.stringify(m)); });
+  }
+  function clearFail(k) {
+    var m = failMap();
+    if (m[k]) { delete m[k]; safe(function () { root.localStorage.setItem(failKey(), JSON.stringify(m)); }); }
+  }
+
   function clearPending(key, k) {
     var m = manualMap();
     if (m[k] && m[k].pending) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
@@ -313,16 +343,18 @@
     /* البايتات بتروح الباكِت الأول، وبعدين الصف بيتحفظ بالمسار بس */
     var up = p.file ? uploadEvidenceFile(p.file, k) : Promise.resolve(null);
     return Promise.resolve(up).then(function (meta) {
-      if (p.file) {
-        if (meta && meta.path) row.file = meta;
-        else {
-          /* الرفع فشل: الإثبات ما بيتأكدش. من غير مرفق البند بيفضل كلام،
-             والنسبة ما بتتحركش — القاعدة في المحرك كمان، مش في الشاشة بس. */
-          row.verified = false;
-          row.fileFailed = true;
-          row.fileError = true;
-        }
+      if (p.file && !(meta && meta.path)) {
+        /* الرفع فشل: مفيش ورقة = مفيش إثبات. مش بنحفظ صف إثبات خالص
+           (لا على السيرفر ولا على الجهاز)، وبنسجل الفشل في مكانه عشان
+           الشاشة تقول للمستخدم يحاول تاني. البند بيفضل مفتوح ومش محتسب. */
+        delete all[k];
+        safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+        noteFail(k);
+        if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+        return null;
       }
+      if (meta) row.file = meta;
+      clearFail(k);
       var m = manualMap();
       m[k] = row;
       safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); });
@@ -352,15 +384,19 @@
           verified: true, by: p.by || '', kind: p.kind || 'مستند', note: p.note || '',
           docNo: p.docNo || '', at: at, docId: docId, covers: nos, pending: true
         };
-        if (meta && meta.path) row.file = meta;
-        else if (p.file) { row.verified = false; row.fileFailed = true; row.fileError = true; }
-        all[k] = row;
-        rows.push({ k: k, row: row });
+        if (meta && meta.path) { row.file = meta; all[k] = row; rows.push({ k: k, row: row }); }
       });
       safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+      if (p.file && !rows.length) {
+        /* الرفع فشل: ولا بند بيتأكد، ومفيش صف إثبات بيتحفظ */
+        nos.forEach(function (no) { noteFail(p.checklistId + ':' + no); });
+        if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+        return 0;
+      }
       return Promise.all(rows.map(function (x) {
         return pushEvidenceRow('manual', x.k, x.row).then(function (ok) {
           if (ok) clearPending(key, x.k);
+          clearFail(x.k);
           return ok;
         });
       })).then(function () {
@@ -628,5 +664,5 @@
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveDocEvidence: saveDocEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveDocEvidence: saveDocEvidence, syncEvidence: syncEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);

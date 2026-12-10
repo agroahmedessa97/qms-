@@ -96,6 +96,7 @@
     return {
       records: records,
       manual: (data && data.manual) || {},
+      fails: (data && data.fails) || {},
       formFreq: (data && data.formFreq) || {},
       formTitles: (data && data.formTitles) || {},
       docTitles: (data && data.docTitles) || {},
@@ -121,9 +122,17 @@
       out.pendingLocal = !!(m && m.pending);
       /* مرفق فشل رفعه = مفيش إثبات. البند ما بيتأكدش وما بيدخلش في النسبة،
          حتى لو الصف على الجهاز بيقول verified — الحقيقة إن الورقة مش موجودة. */
-      if (m && m.fileFailed) {
+      var failed = (data.fails || {})[manualKey(checklist.id, item.no)];
+      if (failed || (m && (m.fileFailed || (m.fileError && !m.file)))) {
         out.state = STATE.UNVERIFIABLE;
         out.why = 'المرفق ما اترفعش — البند لسه مفتوح ومش محتسب';
+        return out;
+      }
+      /* الإثبات اللي لسه على الجهاز ما وصلش للسجل العام مش إثبات بعد.
+         الأخضر لازم يعني إن السيرفر عنده الورقة. */
+      if (m && m.pending) {
+        out.state = STATE.UNVERIFIABLE;
+        out.why = 'الإثبات على الجهاز ده ولسه ما وصلش للسجل العام — مش محتسب لحد ما يتأكد';
         return out;
       }
       if (m && (m.verified || m.state === 'covered')) {
