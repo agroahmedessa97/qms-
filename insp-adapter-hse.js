@@ -52,6 +52,92 @@
     'stat':        { code: 'HSE-STAT',    label: 'الإحصائية النصف سنوية',   date: ['date', 'at'], title: ['period', 'title'] }
   };
 
+  /* الحقول المطلوبة عشان السجل يبقى «كامل». الشغال هنا هو الحقول اللي شفتها
+     فعلاً في شكل السجل جوه hse.html، والمعلَّم inferred هو اللي أنا قدّرته
+     من منطق السجل ومش متأكد منه.
+     الافتراضي إن الجدول ده مش شغال: لازم يتحط اسم المفتاح في strict
+     (زي data({strict:['log/eq']})) عشان يشتغل، ونوع واحد في المرة. */
+  var REQUIRED = {
+    'log/eq': {
+      label: 'فحص المعدات',
+      fields: [
+        { k: 'date', src: 'shape' },
+        { k: 'eqName', src: 'shape', alt: ['eqId'] },
+        { k: 'items', src: 'shape', rule: 'كل بنود الفحص متجاوبة' },
+        { k: 'by', src: 'shape' }
+      ]
+    },
+    'log/trn': {
+      label: 'التدريب',
+      fields: [
+        { k: 'course', src: 'shape' },
+        { k: 'date', src: 'shape' },
+        { k: 'who', src: 'shape', rule: 'اللي اتدرب لازم يكون مكتوب' }
+      ]
+    },
+    'log/inc': {
+      label: 'الحوادث',
+      fields: [
+        { k: 'date', src: 'inferred' },
+        { k: 'type', src: 'inferred' },
+        { k: 'person', src: 'inferred' },
+        { k: 'action', src: 'inferred', rule: 'الإجراء اللي اتاخد' }
+      ]
+    },
+    'log/drill': {
+      label: 'التدريبات والطوارئ',
+      fields: [
+        { k: 'date', src: 'inferred' },
+        { k: 'type', src: 'inferred' },
+        { k: 'participants', src: 'inferred', rule: 'عدد أو أسماء المشاركين' },
+        { k: 'report', src: 'inferred', rule: 'نتيجة التجربة' }
+      ]
+    },
+    'log/perm': {
+      label: 'تصاريح العمل',
+      fields: [
+        { k: 'date', src: 'inferred' },
+        { k: 'type', src: 'inferred' },
+        { k: 'by', src: 'inferred', rule: 'اللي اعتمد التصريح' },
+        { k: 'end', src: 'inferred', rule: 'وقت انتهاء التصريح' }
+      ]
+    }
+  };
+
+  /* الحقل ده فاضي؟ (بيمشي على بدائل لو فيه alt) */
+  function blank(rec, f) {
+    var keys = [f.k].concat(f.alt || []);
+    for (var i = 0; i < keys.length; i++) {
+      var v = rec[keys[i]];
+      if (v === undefined || v === null) continue;
+      if (typeof v === 'string' && v.trim() === '') continue;
+      if (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) continue;
+      return false;
+    }
+    return true;
+  }
+
+  /* الفحص لازم كل بنوده متجاوبة، مش بس موجودة */
+  function unansweredItems(rec) {
+    if (!rec || !rec.items || typeof rec.items !== 'object' || Array.isArray(rec.items)) return 0;
+    return Object.keys(rec.items).filter(function (k) {
+      var v = rec.items[k];
+      return v === undefined || v === null || v === '';
+    }).length;
+  }
+
+  /* بيرجّع مصفوفة الحقول الناقصة. فاضية = السجل كامل. */
+  function missingRequired(store, rec) {
+    var spec = REQUIRED[store];
+    if (!spec || !rec) return [];
+    var miss = [];
+    spec.fields.forEach(function (f) {
+      if (blank(rec, f)) { miss.push(f.k); return; }
+      if (f.k === 'items' && unansweredItems(rec)) miss.push('items');
+    });
+    return miss;
+  }
+
   function firstOf(rec, keys) {
     for (var i = 0; i < (keys || []).length; i++) {
       var v = rec[keys[i]];
@@ -92,7 +178,12 @@
       });
       if (bad.length) complete = false;
     }
+    /* الشد مش شغال غير لما المفتاح يتسمى في strict */
+    var strictOn = (norm.strict || []).indexOf(store) >= 0;
+    var miss = strictOn ? missingRequired(store, rec) : [];
+    if (miss.length) complete = false;
     return {
+      partialWhy: miss.length ? ('ناقص: ' + miss.join('، ')) : null,
       id: String(id || (store + ':' + at)),
       kind: 'form',
       code: f.code || store,
@@ -126,6 +217,7 @@
      والمحوّل ده بيقرا ومش بيكتب. */
   function data(opts) {
     opts = opts || {};
+    norm.strict = opts.strict || [];        /* افتراضي: مفيش شد على أي نوع */
     var stores = opts.stores || Object.keys(FIELDS);
     var records = [];
     stores.forEach(function (st) {
@@ -173,6 +265,18 @@
     data: data,
     mountApp: mountApp,
     /* للتوثيق والتسليم: خريطة الحقول زي ما هي */
+    REQUIRED: REQUIRED,
+    missingRequired: missingRequired,
+    requiredMap: function () {
+      return Object.keys(REQUIRED).map(function (st) {
+        return {
+          store: st, label: REQUIRED[st].label,
+          fields: REQUIRED[st].fields.map(function (f) {
+            return { field: f.k, source: f.src, rule: f.rule || null, alt: f.alt || null };
+          })
+        };
+      });
+    },
     map: function () {
       return Object.keys(FIELDS).map(function (st) {
         return { store: st, code: FIELDS[st].code, label: FIELDS[st].label, date: FIELDS[st].date, due: FIELDS[st].due || null };
