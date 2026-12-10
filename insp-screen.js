@@ -37,9 +37,15 @@
   function heroHTML(run, checklist, ctx) {
     var t = run.totals;
     var vClass = run.overall.verdict;
-    var none = !run.totals.scored;
+    var none = !run.totals.scored || run.totals.nothingProven;
     var vText = vClass === 'pass' ? 'مطابق لقاعدة ' + authorityName(ctx.catalog, checklist.authority)
       : vClass === 'fail' ? 'غير مطابق' : (none ? 'لسه ما بدأتش' : 'مش قادر أحكم');
+    /* البنود اللي لسه مستنية إثبات بتنزل الرقم، فما ينفعش الشارة تقراها حكم
+       على المصنع: كهرماني، وفيه عدد. */
+    if (vClass !== 'fail' && t.waiting > 0) {
+      vClass = 'incomplete';
+      vText = 'مطابق في اللي اتأكد — و' + t.waiting + ' بند لسه محتاج إثبات';
+    }
     return '' +
       '<div class="insp-hero">' +
         '<p class="insp-sentence"><b>أكبر سبب للرقم ده:</b> ' + esc((run.reason && run.reason.sentence) || '') +
@@ -48,8 +54,8 @@
         '<div class="insp-hero-main">' +
           '<div class="insp-hero-num"><div class="insp-big' + (none ? ' insp-big-txt' : '') + '">' +
             (none ? 'لسه ما اترفعش إثبات' : pctTxt(run.overall.pct)) + '</div>' +
-            '<div class="insp-sub">' + (t.scored ? t.covered + ' بند مغطى من ' + t.scored + ' بند محتسب'
-              : t.unverifiable + ' بند محتاج إثبات — والرقم بيبدأ يتحرك من أول إثبات تسجله') + '</div></div>' +
+            '<div class="insp-sub">' + (none ? t.unverifiable + ' بند محتاج إثبات — والرقم بيبدأ يتحرك من أول إثبات تسجله'
+              : t.covered + ' من ' + t.scored + ' عندهم إثبات' + (t.waiting ? ' و' + t.waiting + ' لسه محتاجين' : '')) + '</div></div>' +
           '<div class="insp-hero-verdict"><span class="insp-verdict ' + vClass + '">' + esc(vText) + '</span>' +
             (run.overall.headline && run.overall.verdict === 'fail' ? '<div class="insp-sub" style="margin-top:10px;line-height:1.7">' + esc(run.overall.headline) + '</div>' : '') +
           '</div>' +
@@ -59,12 +65,15 @@
           '<div><b>' + t.covered + '</b>مغطى</div>' +
           '<div><b>' + t.partial + '</b>جزئي</div>' +
           '<div><b>' + t.missing + '</b>ناقص</div>' +
-          '<div><b>' + t.unverifiable + '</b>مش قابل للتحقق</div>' +
+          (t.waiting ? '<div><b>' + t.waiting + '</b>مستني إثبات</div>' : '') +
+          '<div><b>' + (t.unverifiableOnly || 0) + '</b>مش قابل للتحقق</div>' +
           '<div><b>' + t.na + '</b>لا ينطبق</div>' +
         '</div>' +
-        (t.unverifiable ? '<p class="insp-sub insp-why" style="margin:8px 2px 0">' +
-          '<b>' + t.unverifiable + ' بند مش قابل للتحقق</b> معناها إن البند محتاج إثبات لسه مش متسجل في النظام — ' +
-          'مش إن النظام مش عارف حاجة. أول ما تسجل واحد منهم (أو ترفع إثباته)، البند يدخل الحساب والرقم يتحرك.</p>' : '') +
+        (t.waiting ? '<p class="insp-sub insp-why" style="margin:8px 2px 0">' +
+          '<b>' + t.waiting + ' بند لسه مستني إثبات</b> — محسوبين في المقام، عشان الرقم يقول قد إيه من القائمة متثبت، ' +
+          'مش قد إيه اتخلص من الجزء اللي ليه إثبات. أول ما ترفع إثبات البند، الرقم يطلع بمقداره.</p>' : '') +
+        ((t.unverifiableOnly || 0) ? '<p class="insp-sub insp-why" style="margin:8px 2px 0">' +
+          '<b>' + t.unverifiableOnly + ' بند مش قابل للتحقق</b> — مفيش له سجل ولا طريق إثبات في النظام، فمش داخل في المقام.</p>' : '') +
       '</div>';
   }
 

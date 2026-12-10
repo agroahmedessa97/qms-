@@ -125,6 +125,7 @@
       var failed = (data.fails || {})[manualKey(checklist.id, item.no)];
       if (failed || (m && (m.fileFailed || (m.fileError && !m.file)))) {
         out.state = STATE.UNVERIFIABLE;
+        out.waiting = true;
         out.why = 'المرفق ما اترفعش — البند لسه مفتوح ومش محتسب';
         return out;
       }
@@ -132,6 +133,7 @@
          الأخضر لازم يعني إن السيرفر عنده الورقة. */
       if (m && m.pending) {
         out.state = STATE.UNVERIFIABLE;
+        out.waiting = true;
         out.why = 'الإثبات على الجهاز ده ولسه ما وصلش للسجل العام — مش محتسب لحد ما يتأكد';
         return out;
       }
@@ -140,7 +142,10 @@
         out.why = 'إثبات يدوي موثّق' + (m.by ? ' — ' + m.by : '');
         out.ids = m.evidenceId ? [m.evidenceId] : [];
       } else {
+        /* البند ليه طريق إثبات (مرفق يدوي) ولسه ما اترفعش: ده بند مستني إثبات،
+           مش بند مش قابل للتحقق. بيفضل في المقام والنسبة بتنزل بسببه. */
         out.state = STATE.UNVERIFIABLE;
+        out.waiting = true;
         out.why = 'مش بيتحسب من السجلات — لازم حد يرفع إثبات';
       }
       return out;
@@ -277,6 +282,8 @@
       else res.state = STATE.MISSING;
     }
 
+    res.waiting = res.state === STATE.UNVERIFIABLE &&
+      res.bindings.some(function (b) { return b.waiting; });
     res.missingWhat = res.bindings.filter(function (b) { return b.state !== STATE.COVERED; })
       .map(function (b) { return b.desc + (b.why ? ' — ' + b.why : ''); });
     if (!res.close && res.state !== STATE.COVERED) {
@@ -309,29 +316,47 @@
       else if (it.state === STATE.UNVERIFIABLE) totals.unverifiable++;
       else if (it.state === STATE.NA) totals.na++;
     });
-    totals.scored = totals.items - totals.na - totals.unverifiable;
+    /* المقام = البنود اللي تنطبق على النشاط. البند اللي مستني إثبات بيفضل في
+       المقام وبينزل بالرقم، لأن الجاهزية معناها قد إيه من القائمة متثبت،
+       مش أد إيه أحسنت في الجزء اللي خلصته. اللي بيتشال بس هو البند اللي
+       مفيش له طريق تحقق أصلاً (ولا سجل ولا إثبات يدوي). */
+    totals.waiting = items.filter(function (it) { return it.waiting; }).length;
+    totals.unverifiableOnly = items.filter(function (it) { return it.state === STATE.UNVERIFIABLE && !it.waiting; }).length;
+    totals.scored = totals.items - totals.na - totals.unverifiableOnly;
 
     var classes = (checklist.classes || ['H', 'I', 'N']).map(function (cls) {
       var ci = items.filter(function (it) { return it.cls === cls; });
-      var scored = ci.filter(function (it) { return it.state !== STATE.NA && it.state !== STATE.UNVERIFIABLE; });
+      var scored = ci.filter(function (it) { return it.state !== STATE.NA && !(it.state === STATE.UNVERIFIABLE && !it.waiting); });
       var cov = scored.filter(function (it) { return it.state === STATE.COVERED; }).length;
-      var viol = scored.length - cov;
+      var wait = scored.filter(function (it) { return it.waiting; }).length;
+      var real = scored.filter(function (it) { return it.state === STATE.PARTIAL || it.state === STATE.MISSING; }).length;
+      var viol = real;
       var rule = (checklist.scoring && checklist.scoring.cats && checklist.scoring.cats[cls]) ||
                  (checklist.scoring && checklist.scoring.default) || { min: 80, maxViol: 0 };
       var pct = scored.length ? round1(cov / scored.length * 100) : null;
+      /* القاعدة بتتحاكم على البنود اللي ليها حكم: البند المستني إثبات بينزل
+         الرقم، بس ما بيتحولش لمخالفة في القاعدة. */
+      var pctReal = (cov + real) ? round1(cov / (cov + real) * 100) : null;
       return {
         cls: cls, label: CLS_LABEL[cls] || cls,
-        items: ci.length, scored: scored.length, covered: cov, viol: viol,
-        unverifiable: ci.filter(function (it) { return it.state === STATE.UNVERIFIABLE; }).length,
+        items: ci.length, scored: scored.length, covered: cov, viol: viol, waiting: wait,
+        unverifiable: ci.filter(function (it) { return it.state === STATE.UNVERIFIABLE && !it.waiting; }).length,
         na: ci.filter(function (it) { return it.state === STATE.NA; }).length,
         pct: pct, min: rule.min, maxViol: rule.maxViol,
-        pass: pct !== null && pct >= rule.min && viol <= rule.maxViol
+        pass: (pctReal === null || pctReal >= rule.min) && viol <= rule.maxViol
       };
     });
 
-    var overallPct = totals.scored ? round1(totals.covered / totals.scored * 100) : null;
+    /* ولا إثبات واحد على القائمة: الرقم مش صفر، الرقم لسه ما بدأش.
+       (صفر يبان كأنه نتيجة، وده مش نتيجة.) */
+    totals.nothingProven = totals.covered === 0 && totals.partial === 0 && totals.missing === 0 && totals.waiting > 0;
+    var overallPct = (totals.scored && !totals.nothingProven) ? round1(totals.covered / totals.scored * 100) : null;
     var judged = classes.filter(function (c) { return c.scored > 0; });
-    var verdict = judged.length === 0 ? 'incomplete' : (judged.every(function (c) { return c.pass; }) ? 'pass' : 'fail');
+    /* فيه بنود مستنية إثبات: الرقم مش حكم على المصنع، فالحكم «مش قادر أحكم»
+       (الشارة الكهرمانية) مش «غير مطابق». */
+    var verdict = judged.length === 0 ? 'incomplete'
+      : (!judged.every(function (c) { return c.pass; }) ? 'fail'
+        : (totals.waiting ? 'incomplete' : 'pass'));
 
     var gaps = items.filter(function (it) { return it.state !== STATE.COVERED && it.state !== STATE.NA; })
       .sort(function (a, b) { return rank(a.cls) - rank(b.cls) || a.no - b.no; });
@@ -352,7 +377,9 @@
         verdict: verdict,
         rule: checklist.scoring || null,
         headline: verdict === 'pass' ? 'مطابق لقاعدة ' + (checklist.authorityName || checklist.authority) :
-                  verdict === 'fail' ? 'غير مطابق — ' + failReason(classes) : 'مش قادر أحكم — مفيش بنود كفاية قابلة للتحقق'
+                  verdict === 'fail' ? 'غير مطابق — ' + failReason(classes)
+                    : (totals.waiting ? 'الرقم على البنود اللي تنطبق — و' + totals.waiting + ' بند لسه مستني إثبات'
+                      : 'مش قادر أحكم — مفيش بنود كفاية قابلة للتحقق')
       },
       items: items,
       gaps: gaps,
