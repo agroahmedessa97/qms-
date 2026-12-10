@@ -209,12 +209,56 @@
     }).catch(function () { return false; });
   }
 
+  /* مرفق الإثبات: بنرفعه على نفس الباكِت اللي صور التفتيش بتروح له (qms-files)
+     عن طريق دوال الأبلكيشن نفسها، وبنحفظ مساره مع صف الإثبات. العرض بيوقّع الرابط وقت الطلب. */
+  function uploadEvidenceFile(file) {
+    var co = companyId();
+    if (!file || !co || typeof root.cloudPut !== 'function' || typeof root.cloudPath !== 'function') {
+      return Promise.resolve(null);
+    }
+    var id = 'ev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+    var name = file.name || 'evidence';
+    var path;
+    try { path = root.cloudPath('insp-evidence', id, name); } catch (e) { return Promise.resolve(null); }
+    return Promise.resolve(root.cloudPut(path, file)).then(function (r) {
+      if (!r || !r.ok) return null;
+      return { path: path, name: name, type: file.type || '', size: file.size || 0, at: new Date().toISOString() };
+    }).catch(function () { return null; });
+  }
+
+  /* فتح مرفق الإثبات: بنوقّع رابط مؤقت (ساعة) ونفتحه */
+  function openFile(path) {
+    if (!path) return Promise.resolve('');
+    var p = (typeof root.cloudSign === 'function') ? root.cloudSign(path) : Promise.resolve('');
+    return Promise.resolve(p).then(function (u) {
+      if (u && root.open) { try { root.open(u, '_blank'); } catch (e) {} }
+      return u || '';
+    }).catch(function () { return ''; });
+  }
+
   function saveEvidence(p) {
     var key = (root.PFX || '') + 'insp:evidence';
     var all = manualMap();
     var k = p.checklistId + ':' + p.itemNo;
     if (p.verified) {
-      all[k] = { verified: true, by: p.by || '', kind: p.kind || '', note: p.note || '', at: new Date().toISOString(), pending: true };
+      var row = { verified: true, by: p.by || '', kind: p.kind || '', note: p.note || '', at: new Date().toISOString(), pending: true };
+      if (p.file) {
+        /* بنرفع الملف الأول وبعدها بنسجّل الإثبات، عشان ما يبقاش عندنا إثبات من غير مرفقه */
+        return uploadEvidenceFile(p.file).then(function (meta) {
+          if (meta) row.file = meta; else row.fileError = true;
+          all[k] = row;
+          safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+          return pushEvidenceRow('manual', k, row).then(function (ok) {
+            if (ok) {
+              var m = manualMap();
+              if (m[k]) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
+            }
+            if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+            return row;
+          });
+        });
+      }
+      all[k] = row;
       pushEvidenceRow('manual', k, all[k]).then(function (ok) {
         if (!ok) return;
         var m = manualMap();
@@ -445,5 +489,5 @@
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);

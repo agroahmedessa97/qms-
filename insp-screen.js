@@ -113,6 +113,19 @@
       '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>القسم</th><th>الجاهزية</th><th>جاهز من إجمالي</th><th>ناقص</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
   }
 
+  /* مرفق الإثبات المحفوظ للبند (لو موجود) */
+  function evFileOf(ctx, id, no) {
+    var m = (ctx.data && ctx.data.manual) || {};
+    var e = m[id + ':' + no];
+    return (e && e.file) ? e.file : null;
+  }
+
+  function fileBtn(f) {
+    if (!f) return '';
+    return '<button class="insp-btn sm ghost" data-act="evfile" data-path="' + esc(f.path || '') + '"' +
+      ' title="' + esc(f.name || '') + '">عرض المرفق</button>';
+  }
+
   function gapHTML(it, ctx, run) {
     var cl = it.cls;
     var owner = it.owner;
@@ -126,6 +139,7 @@
         '<div style="margin-top:8px"><span class="insp-st ' + it.state + '">' + esc(stLabel(it.state)) + '</span></div>' +
         (ctx.canEdit ? '<div style="margin-top:8px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
           '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
+        (evFileOf(ctx, run.checklistId || ctx.checklistId, it.no) ? '<div style="margin-top:6px">' + fileBtn(evFileOf(ctx, run.checklistId || ctx.checklistId, it.no)) + '</div>' : '') +
       '</div>' +
     '</div>';
   }
@@ -153,6 +167,7 @@
           }).join('<br>') + '</div>' +
           (ctx.canEdit ? '<div style="margin-top:6px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
             '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
+          (evFileOf(ctx, checklist.id, it.no) ? '<div style="margin-top:6px">' + fileBtn(evFileOf(ctx, checklist.id, it.no)) + '</div>' : '') +
           '</div></div>';
       });
       html += '</details>';
@@ -256,6 +271,12 @@
           return;
         }
         if (act === 'csv') { if (root.InspPrint) root.InspPrint.csv(run); return; }
+        if (act === 'evfile') {
+          var fp = b.getAttribute('data-path');
+          if (ctx.on && ctx.on.file) ctx.on.file(fp);
+          else if (root.InspQms && root.InspQms.openFile) root.InspQms.openFile(fp);
+          return;
+        }
         if (act === 'ev' || act === 'na') {
           var no = +b.getAttribute('data-no');
           var item = run.items.filter(function (x) { return x.no === no; })[0];
@@ -275,7 +296,10 @@
         ? '<label>ليه مش منطبق؟</label><textarea id="insp-why" placeholder="مثال: المنشأة مش بتستخدم دورات مياه مشتركة..."></textarea>'
         : '<label>نوع الإثبات</label><input id="insp-kind" placeholder="صورة / معاينة / مستند مرفوع">' +
           '<label>الوصف أو رقم المرفق</label><textarea id="insp-note" placeholder="وصف قصير للإثبات ورقم المستند"></textarea>' +
-          '<label>اللي أثبته</label><input id="insp-by" placeholder="الاسم">') +
+          '<label>اللي أثبته</label><input id="insp-by" placeholder="الاسم">' +
+          '<label>مرفق الإثبات (صورة أو PDF)</label>' +
+          '<input id="insp-file" type="file" accept="image/*,application/pdf">' +
+          '<div class="insp-sub" style="margin-top:4px">الصورة هي الإثبات. من غير مرفق، البند بيفضل كلام.</div>') +
       '<div class="insp-dlg-act">' +
         '<button class="insp-btn primary" data-ok="1">تأكيد</button>' +
         '<button class="insp-btn ghost" data-cancel="1">إلغاء</button>' +
@@ -293,6 +317,8 @@
         payload.kind = (dlg.querySelector('#insp-kind') || {}).value || '';
         payload.note = (dlg.querySelector('#insp-note') || {}).value || '';
         payload.by = (dlg.querySelector('#insp-by') || {}).value || '';
+        var fi = dlg.querySelector('#insp-file');
+        if (fi && fi.files && fi.files[0]) payload.file = fi.files[0];
         if (ctx.on && ctx.on.manual) ctx.on.manual(payload);
       }
       dlg.remove();
