@@ -328,6 +328,42 @@
     });
   }
 
+  /* مستند واحد بيغطي بنود كتير: بيرفع مرة واحدة، وكل بند مغطى بياخد صف إثبات
+     بيشاور على نفس المسار ونفس معرّف المستند، فالمفتش بيشوف نفس الورقة على البنود كلها. */
+  function saveDocEvidence(p) {
+    var key = (root.PFX || '') + 'insp:evidence';
+    var nos = (p.itemNos || []).filter(function (n) { return n !== null && n !== undefined; });
+    if (!nos.length) return Promise.resolve(0);
+    var docId = 'doc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    var at = new Date().toISOString();
+    var up = p.file ? uploadEvidenceFile(p.file, p.checklistId + ':doc:' + docId) : Promise.resolve(null);
+    return Promise.resolve(up).then(function (meta) {
+      var all = manualMap();
+      var rows = [];
+      nos.forEach(function (no) {
+        var k = p.checklistId + ':' + no;
+        var row = {
+          verified: true, by: p.by || '', kind: p.kind || 'مستند', note: p.note || '',
+          docNo: p.docNo || '', at: at, docId: docId, covers: nos, pending: true
+        };
+        if (meta && meta.path) row.file = meta;
+        else if (p.file) row.fileError = true;
+        all[k] = row;
+        rows.push({ k: k, row: row });
+      });
+      safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+      return Promise.all(rows.map(function (x) {
+        return pushEvidenceRow('manual', x.k, x.row).then(function (ok) {
+          if (ok) clearPending(key, x.k);
+          return ok;
+        });
+      })).then(function () {
+        if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+        return rows.length;
+      });
+    });
+  }
+
   function saveNA(p) {
     var key = (root.PFX || '') + 'insp:na';
     var all = itemNotes();
@@ -565,6 +601,12 @@
           if (pr && pr.then) return pr.then(paint, paint);
           paint();
         },
+        doc: function (p) {
+          var pr = saveDocEvidence(p);
+          var paint = function () { if (handle && handle.refresh) handle.refresh({ data: data() }); };
+          if (pr && pr.then) return pr.then(paint, paint);
+          paint();
+        },
         na: function (p) { saveNA(p); if (handle && handle.refresh) handle.refresh({ data: data() }); },
         snapshot: saveSnapshot
       }
@@ -580,5 +622,5 @@
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveDocEvidence: saveDocEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);

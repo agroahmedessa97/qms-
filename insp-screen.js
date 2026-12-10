@@ -184,7 +184,10 @@
 
   function evCell(ctx, id, no) {
     var f = evFileOf(ctx, id, no);
-    if (f && f.path) return '<div style="margin-top:6px">' + fileBtn(f) + '</div>';
+    var e = ((ctx.data && ctx.data.manual) || {})[id + ':' + no];
+    var badge = (e && e.covers && e.covers.length > 1)
+      ? '<span class="insp-docbadge">مستند مشترك بيغطي ' + e.covers.length + ' بند</span>' : '';
+    if (f && f.path) return '<div style="margin-top:6px">' + fileBtn(f) + badge + '</div>';
     if (evErrOf(ctx, id, no)) return '<div class="insp-sub" style="margin-top:6px;color:#b42318">المرفق ما اترفعش. افتح البند وارفع الصورة تاني.</div>';
     return '';
   }
@@ -309,6 +312,7 @@
             ' · آخر حساب ' + esc(new Date(run.at).toLocaleString('ar-EG')) + '</div></div>' +
           '<div class="insp-toolbar">' +
             '<button class="insp-btn primary" data-act="print">اطبع ملف التفتيش</button>' +
+            (ctx.canEdit ? '<button class="insp-btn" data-act="doc">مستند بيغطي بنود</button>' : '') +
             '<button class="insp-btn" data-act="snap">حفظ لقطة</button>' +
             '<button class="insp-btn" data-act="csv">تصدير CSV</button>' +
           '</div>' +
@@ -357,6 +361,7 @@
           root.InspPrint.print(ctx, id, afterPrint);
           return;
         }
+        if (act === 'doc') { openDocDialog(el, ctx, id, run); return; }
         if (act === 'snap') {
           var snap = E.snapshot(run);
           ctx.snapshots = (ctx.snapshots || []).concat([snap]);
@@ -381,6 +386,96 @@
           var item = run.items.filter(function (x) { return x.no === no; })[0];
           openDialog(el, ctx, id, item, act === 'na');
         }
+      });
+    });
+  }
+
+  /* مستند واحد بيغطي بنود: المفتاح إن الورقة تترفع مرة واحدة وتتعلّم على البنود اللي بتغطيها. */
+  function openDocDialog(el, ctx, id, run) {
+    var checklist = E.findChecklist(ctx.catalog, id);
+    var secTitle = {};
+    (checklist.sections || []).forEach(function (s) { secTitle[s.id] = s.title; });
+    var bySec = {}, order = [];
+    run.items.forEach(function (it) {
+      var k = it.sec || 'عام';
+      if (!bySec[k]) { bySec[k] = []; order.push(k); }
+      bySec[k].push(it);
+    });
+    var rowsHtml = '';
+    order.forEach(function (sec) {
+      rowsHtml += '<div class="insp-docsec" data-sec="1">' + esc(secTitle[sec] || sec) + '</div>';
+      bySec[sec].forEach(function (it) {
+        rowsHtml += '<label class="insp-docrow" data-txt="' + esc((it.docNo || it.no) + ' ' + it.text) + '">' +
+          '<input type="checkbox" value="' + it.no + '">' +
+          '<span><b>' + esc(it.docNo || it.no) + '</b> — ' + esc(it.text) + '</span></label>';
+      });
+    });
+    var dlg = root.document.createElement('div');
+    dlg.className = 'insp-dlg';
+    dlg.innerHTML = '<div class="insp-dlg-in">' +
+      '<h4>مستند واحد بيغطي بنود</h4>' +
+      '<div class="insp-sub" style="margin-bottom:6px">شهادة مقاومة حريق أو عقد مكافحة حشرات أو تقرير معاينة: ارفعه مرة واحدة وعلّم البنود اللي بيغطيها.</div>' +
+      '<label>المستند (صورة أو PDF)</label><input id="insp-doc-file" type="file" accept="image/*,application/pdf">' +
+      '<label>نوع المستند</label><input id="insp-doc-kind" placeholder="شهادة / عقد / تقرير معاينة">' +
+      '<label>رقم المستند أو تاريخه</label><input id="insp-doc-no" placeholder="مثال: شهادة 2026/118 — سارية لحد 2027/3">' +
+      '<label>اللي أثبته</label><input id="insp-doc-by" placeholder="الاسم">' +
+      '<label>البنود اللي المستند بيغطيها</label>' +
+      '<input id="insp-doc-search" placeholder="دوّر برقم البند أو بكلمة منه">' +
+      '<div class="insp-doclist" id="insp-doc-list">' + rowsHtml + '</div>' +
+      '<div class="insp-doccount" id="insp-doc-count">مختار: 0 بند</div>' +
+      '<div class="insp-sub" id="insp-doc-msg" style="margin-top:6px"></div>' +
+      '<div class="insp-dlg-act">' +
+        '<button class="insp-btn primary" data-ok="1">تأكيد</button>' +
+        '<button class="insp-btn ghost" data-cancel="1">إلغاء</button>' +
+      '</div></div>';
+    el.appendChild(dlg);
+    var list = dlg.querySelector('#insp-doc-list');
+    var count = function () {
+      var n = list.querySelectorAll('input:checked').length;
+      dlg.querySelector('#insp-doc-count').textContent = 'مختار: ' + n + ' بند';
+      return n;
+    };
+    list.addEventListener('change', count);
+    dlg.querySelector('#insp-doc-search').addEventListener('input', function () {
+      var q = String(this.value || '').trim();
+      var kids = list.children, sec = null;
+      for (var i = 0; i < kids.length; i++) {
+        var k = kids[i];
+        if (k.getAttribute('data-sec')) { sec = k; k.style.display = q ? 'none' : ''; continue; }
+        var hit = !q || (k.getAttribute('data-txt') || '').indexOf(q) >= 0;
+        k.style.display = hit ? '' : 'none';
+        if (hit && sec) sec.style.display = '';
+      }
+    });
+    dlg.querySelector('[data-cancel]').addEventListener('click', function () { dlg.remove(); });
+    dlg.querySelector('[data-ok]').addEventListener('click', function () {
+      var okBtn = dlg.querySelector('[data-ok]');
+      var msg = dlg.querySelector('#insp-doc-msg');
+      var fi = dlg.querySelector('#insp-doc-file');
+      var nos = [].map.call(list.querySelectorAll('input:checked'), function (x) { return +x.value; });
+      if (!fi || !fi.files || !fi.files[0]) { msg.textContent = 'اختار المستند الأول.'; msg.style.color = '#b42318'; return; }
+      if (!nos.length) { msg.textContent = 'علّم بند واحد على الأقل.'; msg.style.color = '#b42318'; return; }
+      okBtn.disabled = true;
+      okBtn.textContent = 'بضغط المستند…';
+      shrinkFile(fi.files[0], function (res) {
+        if (!res) { dlg.remove(); render(el, ctx); return; }
+        if (res.error) {
+          msg.textContent = res.error; msg.style.color = '#b42318';
+          okBtn.disabled = false; okBtn.textContent = 'تأكيد';
+          return;
+        }
+        okBtn.textContent = 'برفع المستند…';
+        var docNo = (dlg.querySelector('#insp-doc-no') || {}).value || '';
+        var payload = {
+          checklistId: id, itemNos: nos, file: res,
+          kind: (dlg.querySelector('#insp-doc-kind') || {}).value || '',
+          docNo: docNo,
+          by: (dlg.querySelector('#insp-doc-by') || {}).value || '',
+          note: docNo
+        };
+        var done = function () { dlg.remove(); render(el, ctx); };
+        var pr = (ctx.on && ctx.on.doc) ? ctx.on.doc(payload) : null;
+        if (pr && pr.then) pr.then(done, done); else done();
       });
     });
   }

@@ -34,10 +34,15 @@
           }).join(' · ') +
             (function () {
               var e = ((ctx.data && ctx.data.manual) || {})[checklistId + ':' + it.no];
-              if (!e || !e.file) return '';
-              var url = (ctx.files || {})[e.file.path];
-              return (url ? '<br><img src="' + esc(url) + '" alt="" style="max-width:100%;max-height:110px;margin-top:4px">' : '') +
-                '<br>مرفق: ' + esc(e.file.name || '') + (url ? '' : ' (محفوظ على السيرفر — يفتح من التطبيق)');
+              if (!e) return '';
+              var url = (e.file && (ctx.files || {})[e.file.path]) || '';
+              var img = url ? '<br><img src="' + esc(url) + '" alt="" style="max-width:100%;max-height:110px;margin-top:4px">' : '';
+              var shared = (e.covers && e.covers.length > 1)
+                ? '<br>مستند مشترك بيغطي ' + e.covers.length + ' بند' : '';
+              var docNo = e.docNo ? '<br>' + esc(e.docNo) : '';
+              if (!e.file) return shared + docNo;
+              return img + '<br>مرفق: ' + esc(e.file.name || '') +
+                (url ? '' : ' (محفوظ على السيرفر — يفتح من التطبيق)') + shared + docNo;
             })() + '</td>' +
           '<td class="nt"></td>' +
           '</tr>';
