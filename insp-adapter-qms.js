@@ -319,34 +319,76 @@
       .catch(function (e) { return { synced: false, why: (e && e.message) || 'خطأ' }; });
   }
 
-  /* سحب الكتالوج من السيرفر: لو المدير عدّل القوايم من جهاز تاني، بتظهر هنا.
-     لو مفيش صفوف على السيرفر، بنسيب الكتالوج اللي في البناء زي ما هو. */
+  /* سحب الكتالوج من السيرفر: الكتالوج اللي في البناء هو الأرضية، والسيرفر بيضيف فوقه.
+     القاعدة: الدمج بالمعرّف. صفوف السيرفر بتكسب لو نفس المعرّف موجود، والقايمة اللي
+     السيرفر مفيهوش صفوف لها بتفضل زي ما هي. كده اللي عدّل قوايمه بيفضل عدّله، واللي
+     عمره ما فتح المحرر بيشوف كل اللي اتبنى. */
+  function mergeCatalog(layers) {
+    var authById = {}, authOrder = [];
+    var clById = {}, clOrder = [];
+    layers.forEach(function (layer) {
+      if (!layer) return;
+      (layer.authorities || []).forEach(function (a) {
+        if (!a || !a.id) return;
+        if (!authById[a.id]) authOrder.push(a.id);
+        authById[a.id] = a;
+      });
+      (layer.checklists || []).forEach(function (c) {
+        if (!c || !c.id) return;
+        var prev = clById[c.id];
+        if (!prev) clOrder.push(c.id);
+        var merged = {};
+        for (var k in (prev || {})) { merged[k] = prev[k]; }
+        for (var k2 in c) { merged[k2] = c[k2]; }
+        if ((!merged.items || !merged.items.length) && prev && prev.items) merged.items = prev.items;
+        clById[c.id] = merged;
+      });
+    });
+    var base = layers[0] || {};
+    var out = {};
+    for (var k in base) { out[k] = base[k]; }
+    out.authorities = authOrder.map(function (id) { return authById[id]; });
+    out.checklists = clOrder.map(function (id) { return clById[id]; });
+    return out;
+  }
+
+  function serverLayer(rows) {
+    var auth = [], cls = [], items = {};
+    (rows || []).forEach(function (r) {
+      if (!r) return;
+      if (r.kind === 'authority') auth.push(r.data);
+      else if (r.kind === 'checklist') cls.push(r.data);
+      else if (r.kind === 'item') {
+        var cid = String(r.rec_key).split(':')[0];
+        (items[cid] = items[cid] || []).push(r.data);
+      }
+    });
+    cls.forEach(function (c) {
+      var list = items[c.id];
+      if (list && list.length) {
+        list.sort(function (a, b) { return (a.no || 0) - (b.no || 0); });
+        c.items = list;
+      }
+    });
+    return { authorities: auth, checklists: cls };
+  }
+
+  function localCatalogLayer() {
+    var saved = safe(function () {
+      return JSON.parse(root.localStorage.getItem((root.PFX || '') + 'insp:catalog') || 'null');
+    }, null);
+    if (saved && saved.checklists && saved.checklists.length) return saved;
+    return null;
+  }
+
   function pullCatalog() {
     var co = companyId();
     if (!co || typeof root.sbFetch !== 'function') return Promise.resolve(false);
     return root.sbFetch('/rest/v1/insp_catalog?select=kind,rec_key,data&company_id=eq.' + co)
       .then(function (rows) {
         if (!rows || !rows.length) return false;
-        var auth = [], cls = [], items = {};
-        rows.forEach(function (r) {
-          if (r.kind === 'authority') auth.push(r.data);
-          else if (r.kind === 'checklist') cls.push(r.data);
-          else if (r.kind === 'item') {
-            var cid = String(r.rec_key).split(':')[0];
-            (items[cid] = items[cid] || []).push(r.data);
-          }
-        });
-        if (!cls.length) return false;
-        cls.forEach(function (c) {
-          var list = items[c.id] || [];
-          list.sort(function (a, b) { return (a.no || 0) - (b.no || 0); });
-          c.items = list;
-        });
-        var base = root.INSP_CATALOG || {};
-        var cat = {};
-        for (var k in base) { cat[k] = base[k]; }
-        cat.authorities = auth.length ? auth : (base.authorities || []);
-        cat.checklists = cls;
+        var cat = mergeCatalog([root.INSP_CATALOG || {}, localCatalogLayer(), serverLayer(rows)]);
+        if (!cat.checklists || !cat.checklists.length) return false;
         safe(function () { root.localStorage.setItem((root.PFX || '') + 'insp:catalog', JSON.stringify(cat)); });
         return true;
       }).catch(function () { return false; });
@@ -401,5 +443,5 @@
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);
