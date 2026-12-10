@@ -27,6 +27,8 @@ if [ "${2:-}" = "--pack" ]; then
   ( cd "$(dirname "$0")" && tar -cf - --exclude='.git*' --exclude='sql' --exclude='supabase' --exclude='*.md' --exclude='build.sh' --exclude='*.mjs' . ) | ( cd "$STG" && tar -xf - )
   BAD=$(cd "$STG" && find . -name '.*' -not -name '.' | head -1)
   if [ -n "$BAD" ]; then echo "FAIL: dotfile in publish tree: $BAD"; exit 1; fi
+  SRC=$(cd "$STG" && find . \( -name '*.md' -o -name '*.sql' -o -name '*.ts' -o -name '*.mjs' -o -name 'NOTES*' -o -name 'TODO*' \) | head -3)
+  if [ -n "$SRC" ]; then echo "FAIL: source-ish file in publish tree: $SRC"; exit 1; fi
   OUT="/downloads/qms-build-$NEW.zip"
   rm -f "$OUT"
   ( cd "$STG" && zip -qr "$OUT" . )

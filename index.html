@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-118">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-119">
 </head>
 
 <body>
@@ -6306,7 +6306,27 @@ function printDocRegister(docId) {
   const _swOK = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if (_swOK && 'serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=' + (window.QMS_BUILD || 'dev')).catch(function () {});
+      navigator.serviceWorker.register('sw.js?v=' + (window.QMS_BUILD || 'dev')).then(function (reg) {
+        /* شريط تحديث: بيظهر بس لما يكون فيه عامل جديد مستني، ومش بيعمل reload لوحده */
+        const bar = function () {
+          if (!navigator.serviceWorker.controller) return;   /* أول تحميل: مفيش شريط */
+          if (document.getElementById('swUpd')) return;
+          const d = document.createElement('div');
+          d.id = 'swUpd'; d.setAttribute('dir', 'rtl');
+          d.style.cssText = 'position:fixed;top:0;right:0;left:0;z-index:99998;background:#0f5132;color:#fff;padding:8px 12px;text-align:center;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)';
+          d.textContent = 'فيه تحديث جاهز — اضغط للتحديث';
+          d.onclick = function () { try { d.remove(); } catch (e) {} location.reload(); };
+          document.body.appendChild(d);
+        };
+        if (reg.waiting) bar();
+        reg.addEventListener('updatefound', function () {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', function () {
+            if (nw.state === 'installed') bar();
+          });
+        });
+      }).catch(function () {});
     });
   }
   setInterval(function () {
@@ -9203,7 +9223,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-118';
+window.QMS_BUILD = '2026-12-10-119';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -12010,11 +12030,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-118"></script>
-<script src="insp-print.js?v=2026-12-10-118"></script>
-<script src="insp-screen.js?v=2026-12-10-118"></script>
-<script src="insp-catalog.js?v=2026-12-10-118"></script>
-<script src="insp-editor.js?v=2026-12-10-118"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-118"></script>
+<script src="insp-engine.js?v=2026-12-10-119"></script>
+<script src="insp-print.js?v=2026-12-10-119"></script>
+<script src="insp-screen.js?v=2026-12-10-119"></script>
+<script src="insp-catalog.js?v=2026-12-10-119"></script>
+<script src="insp-editor.js?v=2026-12-10-119"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-119"></script>
 <script src="qms-sync.js"></script>
 </body></html>
