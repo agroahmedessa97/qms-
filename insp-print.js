@@ -8,6 +8,18 @@
   function pct(p) { return p === null || p === undefined ? '—' : (Math.round(p * 10) / 10) + '%'; }
   function st(s) { return (E.STATE_LABEL || {})[s] || s; }
 
+  /* بنود الإثبات اليدوي في الملف المطبوع: المفتش لازم يشوفها بالاسم جنب الرقم */
+  function manualNote(run) {
+    var open = (run.items || []).filter(function (it) {
+      return it.manual && it.state !== 'covered' && it.state !== 'na';
+    });
+    if (!open.length) return '';
+    var names = open.map(function (it) { return 'بند ' + it.no + ': ' + it.text; }).join(' · ');
+    return '<div class="note" style="border-right:3px solid #f0b429;padding-right:8px">' +
+      '<b>' + open.length + ' من ' + (run.totals.items || 0) + ' بند مش بيتقفلوا غير بإثبات يدوي</b> — ' +
+      esc(names) + ' — الرقم مش بيعتبرهم مكمّلين.</div>';
+  }
+
   function docHTML(ctx, checklistId) {
     var run = E.run({ catalog: ctx.catalog, checklistId: checklistId, data: ctx.data, now: ctx.now });
     var cl = E.findChecklist(ctx.catalog, checklistId);
@@ -92,8 +104,10 @@
       '<div><b>' + (run.totals.scored ? run.totals.covered + ' من ' + run.totals.scored
         : run.totals.covered + ' من ' + run.totals.items) + '</b>' + (run.totals.scored ? 'بند مغطى' : 'بند متأكد') + '</div>' +
       '<div><b>' + run.gaps.length + '</b>بند ناقص</div>' +
-      '<div><b>' + run.totals.unverifiable + '</b>إثبات يدوي</div>' +
+      '<div><b>' + (run.totals.manual || 0) + '</b>بند إثبات يدوي</div>' +
+      '<div><b>' + run.totals.unverifiable + '</b>مش قابل للتحقق</div>' +
       '<div><b>' + (run.overall.verdict === 'pass' ? 'مطابق' : run.overall.verdict === 'fail' ? 'غير مطابق' : (run.totals.scored ? 'غير مكتمل' : 'لسه ما بدأتش')) + '</b>الحكم</div></div>' +
+      manualNote(run) +
       '<div class="note">' + esc(run.caveat) + '</div>' +
       '<h2>نتيجة الفئات حسب قاعدة الجهة</h2>' +
       '<table><colgroup><col style="width:28%"><col style="width:16%"><col style="width:18%"><col style="width:16%"><col style="width:22%"></colgroup>' +

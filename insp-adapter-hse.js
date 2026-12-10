@@ -244,28 +244,19 @@
     } catch (e) { return String(v); }
   }
 
-  /* سجل ممكن التطبيق يكتب أثر التعديل جواه بدل جدول منفصل.
-     بنقراه من أي خاصية في السجل عبارة عن مصفوفة عناصرها فيها by و fields/changes.
-     من غير ما نخترع اسم خاصية: بنشوف الشكل. */
+  /* أثر التعديل اللي التطبيق بيكتبه جوه السجل نفسه، في خاصية اسمها editLog
+     بالحرف: مصفوفة، عنصر لكل تعديل {at, by, role, fields:{حقل:{from,to}}}.
+     بنطابق على الاسم وعلى fields — مش على أي مصفوفة فيها by. */
   function recEditLog(rec) {
-    if (!rec) return [];
-    var keys = Object.keys(rec);
-    for (var i = 0; i < keys.length; i++) {
-      var v = rec[keys[i]];
-      if (!Array.isArray(v) || !v.length) continue;
-      var last = v[v.length - 1];
-      if (last && typeof last === 'object' && (last.by || last.who) && (last.fields || last.changes)) {
-        return v.map(function (e) {
-          return {
-            at: e.at || e.date || null,
-            by: e.by || e.who || '',
-            role: e.role || '',
-            changes: e.changes || e.fields || {}
-          };
-        });
-      }
-    }
-    return [];
+    if (!rec || !Array.isArray(rec.editLog)) return [];
+    return rec.editLog.map(function (e) {
+      return {
+        at: (e && e.at) || null,
+        by: (e && e.by) || '',
+        role: (e && e.role) || '',
+        changes: (e && e.fields) || {}
+      };
+    });
   }
 
   /* آخر تعديل على سجل معيّن، أو null */
@@ -290,7 +281,9 @@
       at: last.at || null,
       changes: last.changes || {},
       changed: changed,
+      role: last.role || '',
       text: 'اتعدّل بواسطة ' + (last.by || 'مش مكتوب') +
+        ' (' + roleLabel(last.role) + ')' +
         (last.at ? ' في ' + arDate(last.at) : '') +
         (changed.length ? ' — اللي اتغير: ' + changed.map(function (k) { return FIELD_LABEL[k] || k; }).join('، ') : '')
     };
@@ -337,16 +330,16 @@
   }
 
   /* التعديل: بيتسجل، وبيتمرر للتطبيق يحفظه. مفيش كتابة من هنا. */
-  /* دور اللي بعدّل، لو التطبيق معلنه. مش بنخترعه: لو مش معروف بيتبعت فاضي
-     والتطبيق بيرفض لو الدور شرط عنده. */
+  /* الدور من مكانه الوحيد: window.CLOUD.role (نص من صف العضو في hse_members).
+     بيبقى فاضي لما مفيش حد مسجل دخول أو الحساب مش عضو في الشركة المفتوحة،
+     وساعتها بنكتب «دور غير مسجل» بدل ما نسيب خانة فاضية تتقري كإنها دور. */
+  var ROLE_LABEL = { owner: 'مالك', admin: 'مدير', editor: 'محرر', member: 'عضو' };
   function roleOf() {
-    var cands = [root.HSE_ROLE, root.hseRole, root.USER_ROLE];
-    for (var i = 0; i < cands.length; i++) { if (cands[i]) return String(cands[i]); }
-    try {
-      var c = root.CLOUD;
-      if (c && c.user && (c.user.role || c.user.roleName)) return String(c.user.role || c.user.roleName);
-    } catch (e) {}
-    return '';
+    try { return String((root.CLOUD && root.CLOUD.role) || ''); } catch (e) { return ''; }
+  }
+  function roleLabel(r) {
+    var v = String(r || '').trim();
+    return v ? (ROLE_LABEL[v] || v) : 'دور غير مسجل';
   }
 
   function applyRepair(p) {
@@ -474,6 +467,8 @@
     /* للتوثيق والتسليم: خريطة الحقول زي ما هي */
     repairPlan: repairPlan,
     editsFor: editsFor,
+    roleOf: roleOf,
+    roleLabel: roleLabel,
     applyRepair: applyRepair,
     FIELD_LABEL: FIELD_LABEL,
     REQUIRED: REQUIRED,

@@ -260,7 +260,10 @@
     var res = {
       no: item.no, cls: item.cls, sec: item.sec || null, text: item.text,
       ref: item.ref || null, owner: item.owner || checklist.defaultOwner || 'qa',
-      state: STATE.MISSING, bindings: [], missingWhat: [], close: item.close || null
+      state: STATE.MISSING, bindings: [], missingWhat: [], close: item.close || null,
+      /* البند اللي طريقه الوحيد إثبات يدوي: مفيش سجل يثبته، فمستحيل يتحسب
+         من البيانات لوحده. لازم يبان جنب الرقم مش وراه. */
+      manual: (item.ev || []).some(function (b) { return b && b.kind === 'manual'; })
     };
 
     var note = data.itemNotes[manualKey(checklist.id, item.no)];
@@ -335,6 +338,8 @@
     totals.waiting = items.filter(function (it) { return it.waiting; }).length;
     totals.unverifiableOnly = items.filter(function (it) { return it.state === STATE.UNVERIFIABLE && !it.waiting; }).length;
     totals.scored = totals.items - totals.na - totals.unverifiableOnly;
+    totals.manual = items.filter(function (it) { return it.manual; }).length;
+    totals.manualOpen = items.filter(function (it) { return it.manual && it.state !== STATE.COVERED && it.state !== STATE.NA; }).length;
 
     var classes = (checklist.classes || ['H', 'I', 'N']).map(function (cls) {
       var ci = items.filter(function (it) { return it.cls === cls; });

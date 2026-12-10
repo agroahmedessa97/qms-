@@ -74,7 +74,27 @@
           'مش قد إيه اتخلص من الجزء اللي ليه إثبات. أول ما ترفع إثبات البند، الرقم يطلع بمقداره.</p>' : '') +
         ((t.unverifiableOnly || 0) ? '<p class="insp-sub insp-why" style="margin:8px 2px 0">' +
           '<b>' + t.unverifiableOnly + ' بند مش قابل للتحقق</b> — مفيش له سجل ولا طريق إثبات في النظام، فمش داخل في المقام.</p>' : '') +
+        manualLine(run) +
       '</div>';
+  }
+
+  /* بنود الإثبات اليدوي: مفيش سجل يثبتها، فالرقم عمره ما هيبقى دليل عليها.
+     لازم تبان جنب الرقم بالاسم، مش تختفي وراه. */
+  function manualLine(run) {
+    var t = run.totals || {};
+    if (!t.manual) return '';
+    var open = (run.items || []).filter(function (it) {
+      return it.manual && it.state !== 'covered' && it.state !== 'na';
+    });
+    if (!open.length) {
+      return '<p class="insp-sub insp-why" style="margin:8px 2px 0">' +
+        '<b>' + t.manual + ' بند إثبات يدوي اتغطوا كلهم</b> — الإثبات مرفوع عليهم.</p>';
+    }
+    var names = open.slice(0, 4).map(function (it) { return it.no + ' — ' + it.text; }).join(' · ');
+    if (open.length > 4) names += ' · وغيرهم';
+    return '<p class="insp-sub insp-why" style="margin:8px 2px 0;border-right:3px solid #f0b429;padding-right:8px">' +
+      '<b>' + open.length + ' من ' + t.items + ' بند مش بيتقفلوا غير بإثبات يدوي</b> — ' +
+      'الرقم مش بيعتبرهم مكمّلين لحد ما الإثبات يترفع: ' + esc(names) + '</p>';
   }
 
   function classesHTML(run, checklist) {
