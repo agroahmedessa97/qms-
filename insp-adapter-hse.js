@@ -1,0 +1,175 @@
+/* insp-adapter-hse.js — محوّل نظام السلامة (HSE) لمحرك الجاهزية.
+   قراءة بس: بيقرا سجلات HSE ويحوّلها بشكل السجل اللي المحرك بيفهمه.
+   ما بيكتبش أي سجل، وما بيبعتش أي حاجة للسيرفر، وما بيلمس رقم الجاهزية:
+   الرقم بيتحسب في insp-engine.js من البيانات اللي المحوّل بيرجّعها.
+
+   الشكل الحقيقي لسجلات HSE (من كود hse.html نفسه):
+   - كل السجلات في مفاتيح تخزين محلية زي 'log/trn' و'log/eq' و'risk/list'،
+     والقراءة من getJ(k) أو من localStorage بمقدمة PFX ('hse_sys_v1:').
+   - السجل الواحد فيه: id (زي 'T…' أو 'EI…')، date بصيغة YYYY-MM-DD،
+     by (اللي عمله)، وأحياناً next (الفحص الجاي) وnote.
+   - مفيش عند HSE علم «السجل كامل» ولا مرفقات إثبات، فالسجل بيعتبر كامل
+     إلا لو فيه complete:false صريح.
+*/
+(function (root) {
+  'use strict';
+
+  var PFX = 'hse_sys_v1:';
+
+  /* خريطة الحقول: كل مفتاح HSE بيقابله كود ثابت في الكتالوج، والحقول
+     اللي بنقرا منها التاريخ والحالة. أي مفتاح جديد يتضاف هنا بس. */
+  var FIELDS = {
+    'log/inc':     { code: 'HSE-INC',     label: 'سجل الحوادث والإصابات',   date: ['date', 'at', 'dt'], status: ['status', 'state'] },
+    'log/trn':     { code: 'HSE-TRN',     label: 'التدريب والشهادات',       date: ['date', 'at'], due: ['next'], title: ['course', 'title'] },
+    'log/drill':   { code: 'HSE-DRILL',   label: 'التدريبات والطوارئ',      date: ['date', 'at'], title: ['type', 'title'] },
+    'log/eq':      { code: 'HSE-EQ',      label: 'فحص المعدات',             date: ['date', 'at'], due: ['nx', 'next'], title: ['eqName', 'title'] },
+    'log/ca':      { code: 'HSE-CA',      label: 'الإجراءات التصحيحية',     date: ['date', 'at'], status: ['status', 'state'] },
+    'log/nm':      { code: 'HSE-NM',      label: 'عدم المطابقة',            date: ['date', 'at'], status: ['status', 'state'] },
+    'log/round':   { code: 'HSE-ROUND',   label: 'جولات التفتيش',           date: ['date', 'at'] },
+    'log/chem':    { code: 'HSE-CHEM',    label: 'المواد الكيميائية',       date: ['date', 'at'], title: ['name', 'title'] },
+    'log/waste':   { code: 'HSE-WASTE',   label: 'المخلفات',                date: ['date', 'at'], title: ['type', 'title'] },
+    'log/tbt':     { code: 'HSE-TBT',     label: 'اجتماعات السلامة',        date: ['date', 'at'], title: ['course', 'title'] },
+    'log/ppeiss':  { code: 'HSE-PPEISS',  label: 'تسليم مهمات الوقاية',     date: ['date', 'at'], title: ['item', 'title'] },
+    'log/workers': { code: 'HSE-WORKERS', label: 'العاملين',                date: ['date', 'at'], title: ['name', 'title'] },
+    'log/audit':   { code: 'HSE-AUDIT',   label: 'سجل التغييرات',           date: ['date', 'at'] },
+    'log/filing':  { code: 'HSE-FILING',  label: 'الحفظ والتوثيق',          date: ['date', 'at'] },
+    'log/cmte':    { code: 'HSE-CMTE',    label: 'لجنة السلامة',            date: ['date', 'at'] },
+    'log/ppe':     { code: 'HSE-PPE',     label: 'مهمات الوقاية',           date: ['date', 'at'], title: ['item', 'title'] },
+    'log/review':  { code: 'HSE-REVIEW',  label: 'المراجعة الدورية',        date: ['date', 'at'] },
+    'ext/log':     { code: 'HSE-EXT',     label: 'سجل الطفايات',            date: ['date', 'at'], due: ['next', 'nx'] },
+    'risk/list':   { code: 'HSE-RISK',    label: 'تقييم المخاطر',           date: ['date', 'at'], title: ['hazard', 'title'] },
+    'inv/list':    { code: 'HSE-INV',     label: 'التحقيق في الحوادث',      date: ['date', 'at'], status: ['status', 'state'] },
+    'env/list':    { code: 'HSE-ENV',     label: 'قياسات بيئة العمل',       date: ['date', 'at'], title: ['type', 'title'] },
+    'eval/list':   { code: 'HSE-EVAL',    label: 'تقييم الفريق',            date: ['date', 'at'], title: ['name', 'title'] },
+    'ctr/list':    { code: 'HSE-CTR',     label: 'المقاولين',               date: ['date', 'at'], title: ['name', 'title'] },
+    'asm/list':    { code: 'HSE-ASM',     label: 'تقييم المخاطر (ASM)',     date: ['date', 'at'], title: ['name', 'title'] }
+  };
+
+  function firstOf(rec, keys) {
+    for (var i = 0; i < (keys || []).length; i++) {
+      var v = rec[keys[i]];
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return null;
+  }
+
+  /* قراءة مفتاح من HSE: بنستخدم getJ بتاعته لو موجودة، وإلا التخزين المحلي.
+     مفيش أي كتابة هنا. */
+  function readStore(store) {
+    try {
+      if (typeof root.getJ === 'function') {
+        var v = root.getJ(store);
+        if (v) return v;
+      }
+    } catch (e) {}
+    try {
+      var raw = root.localStorage.getItem(PFX + store);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e2) { return null; }
+  }
+
+  /* سجل HSE → الشكل اللي المحرك بيفهمه */
+  function norm(store, rec) {
+    var f = FIELDS[store] || {};
+    var id = rec && (rec.id || rec.key || rec.rec_key);
+    var at = firstOf(rec || {}, f.date || ['date', 'at', 'dt', 'ts']);
+    var status = firstOf(rec || {}, f.status || ['status', 'state']);
+    var due = firstOf(rec || {}, f.due || ['next', 'nx', 'expiry', 'validTo']);
+    var title = firstOf(rec || {}, f.title || ['title', 'name']);
+    var complete = !(rec && (rec.complete === false || rec.done === false));
+    /* الفحص اللي فيه بنود: لو بند واحد منها مش مضبوط، السجل جزئي مش كامل */
+    if (rec && rec.items && typeof rec.items === 'object' && !Array.isArray(rec.items)) {
+      var bad = Object.keys(rec.items).filter(function (k) {
+        var v = rec.items[k];
+        return v === false || v === 'no' || v === 'bad' || v === 0;
+      });
+      if (bad.length) complete = false;
+    }
+    return {
+      id: String(id || (store + ':' + at)),
+      kind: 'form',
+      code: f.code || store,
+      at: at || null,
+      status: status || null,
+      complete: complete,
+      label: title || (f.label || store),
+      due: due || null,
+      store: store,
+      by: (rec && (rec.by || rec.who)) || null,
+      url: null,
+      meta: { store: store, raw: null }
+    };
+  }
+
+  function listOf(v) {
+    if (!v) return [];
+    if (Array.isArray(v)) return v;
+    if (typeof v === 'object') {
+      /* بعض مفاتيح HSE بتخزن كائن فيه مصفوفة جوه (زي risk/list) */
+      var keys = Object.keys(v);
+      for (var i = 0; i < keys.length; i++) {
+        if (Array.isArray(v[keys[i]])) return v[keys[i]];
+      }
+      return [];
+    }
+    return [];
+  }
+
+  /* بيانات المحرك: سجلات بس. مفيش إثبات يدوي هنا — الإثبات مكانه تطبيق الجودة،
+     والمحوّل ده بيقرا ومش بيكتب. */
+  function data(opts) {
+    opts = opts || {};
+    var stores = opts.stores || Object.keys(FIELDS);
+    var records = [];
+    stores.forEach(function (st) {
+      var rows = listOf(readStore(st));
+      rows.forEach(function (r) {
+        if (!r || typeof r !== 'object') return;
+        records.push(norm(st, r));
+      });
+    });
+    var titles = {};
+    stores.forEach(function (st) { titles[FIELDS[st].code] = FIELDS[st].label; });
+    return {
+      records: records,
+      manual: {},
+      fails: {},
+      formFreq: opts.formFreq || {},
+      formTitles: titles,
+      docTitles: {},
+      itemNotes: {}
+    };
+  }
+
+  /* تركيب الشاشة: نفس شاشة المحرك، بكتالوج HSE، وبدون أي زر بيكتب.
+     الرقم هنا للقراءة والطبع بس. */
+  function mountApp(host, opts) {
+    opts = opts || {};
+    var catalog = opts.catalog || root.INSP_HSE_CATALOG;
+    if (!catalog) throw new Error('InspHse: لازم كتالوج HSE (INSP_HSE_CATALOG)');
+    if (!root.InspScreen) throw new Error('InspHse: شاشة المحرك مش محمّلة');
+    var ctx = {
+      catalog: catalog,
+      checklistId: opts.checklistId,
+      company: opts.company || (root.CLOUD && root.CLOUD.company && root.CLOUD.company.name) || '',
+      data: data(opts),
+      canEdit: false,
+      reload: function () { return data(opts); }
+    };
+    return root.InspScreen.mount(host, ctx);
+  }
+
+  root.InspHse = {
+    FIELDS: FIELDS,
+    PFX: PFX,
+    norm: norm,
+    data: data,
+    mountApp: mountApp,
+    /* للتوثيق والتسليم: خريطة الحقول زي ما هي */
+    map: function () {
+      return Object.keys(FIELDS).map(function (st) {
+        return { store: st, code: FIELDS[st].code, label: FIELDS[st].label, date: FIELDS[st].date, due: FIELDS[st].due || null };
+      });
+    }
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
