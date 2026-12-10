@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-109">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-110">
 </head>
 
 <body>
@@ -1830,6 +1830,7 @@ const ST = {
   doctypes: 'doc/types',
   docs:     'doc/archive',
   sups:     'sup/list',
+  params:   'cfg/params',
   analyses: 'qc/analyses'
 };
 let __deptsCache = null, __deptsVer = 0, __deptIdx = null;
@@ -2306,7 +2307,8 @@ const SY_MAP = {
   'log/rec':      'rec',
   'doc/types':    'doctype',
   'doc/archive':  'doc',
-  'sup/list':     'sup'
+  'sup/list':     'sup',
+  'cfg/params':   'param'
 };
 const SY_OBJ = { settings: 1 };
 const SY_LABEL = {
@@ -2868,6 +2870,7 @@ const NAV = [
   ['docs',  'المستندات والسجلات', ''],
   ['forms', 'كتالوج النماذج', ''],
   ['recs',  'السجلات المعبأة', ''],
+  ['params','سجل المعاملات', ''],
   ['imp',   'استيراد بيانات قديمة', 'mgr'],
   ['legacy', 'استيراد شغل الشركة القديم', 'mgr'],
   ['notif', 'الإشعارات', ''],
@@ -2964,7 +2967,7 @@ function render() {
   }
   const map = {
     home: home, docs: docsPage, doc: docEdit, forms: formsPage, form: formEdit,
-    recs: recsPage, rec: recEdit, imp: importPage, legacy: legacyPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
+    recs: recsPage, rec: recEdit, params: paramsPage, imp: importPage, legacy: legacyPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
     apply: applyPage, team: teamPage, set: setPage, lists: listsPage, assist: assistPage, diag: diagPage, acct: acctPage, pay: payPage
   };
   const fn = map[rt.r] || home;
@@ -4173,6 +4176,54 @@ function recEdit(q) {
   };
   if (!r.id) { r.id = uid('rc'); }
   attPaint();
+  /* PR-F009: معاملات الخط + تقييم الحدود */
+  if (f.code === 'PR-F009') {
+    const tbl = app.querySelector('table.frm2');
+    if (tbl) {
+      const bar = document.createElement('div');
+      bar.className = 'bar'; bar.style.margin = '6px 0';
+      bar.innerHTML = '<button class="btn s" id="prFill">املأ معاملات الخط</button><span id="prMsg" class="mut" style="font-size:12px"></span>';
+      tbl.parentNode.insertBefore(bar, tbl);
+      bar.querySelector('#prFill').onclick = function () {
+        const lk = (f.fields || []).filter(function (x) { return /الخط/.test(x.label || ''); })[0];
+        const lv = lk ? (((app.querySelector('[data-k="' + lk.key + '"]')) || {}).value || '') : '';
+        const list = paramByLine(lv);
+        const msg = bar.querySelector('#prMsg');
+        if (!list.length) { msg.textContent = 'مفيش معاملات مسجلة للخط ' + (lv || '') + ' — سجلها من «سجل المعاملات» الأول.'; return; }
+        const tb = app.querySelector('table.frm2 tbody');
+        list.forEach(function (p) {
+          const ri = tb.children.length;
+          const tr = document.createElement('tr');
+          tr.setAttribute('data-param', p.id);
+          tr.innerHTML = '<td style="text-align:center;color:var(--n-500)">' + (ri + 1) + '</td>' +
+            cols.map(function (c, ci) { return '<td>' + cell({}, c, ri, ci) + '</td>'; }).join('');
+          tb.appendChild(tr);
+          const ins = tr.querySelectorAll('[data-c]');
+          const setC = function (ci, val) { if (ins[ci]) { ins[ci].value = val; ins[ci].dispatchEvent(new Event('input', { bubbles: true })); } };
+          setC(0, p.name + (p.unit ? (' (' + p.unit + ')') : ''));
+          setC(2, p.min || '');
+          setC(3, p.max || '');
+          if (!paramHasLimit(p)) { setC(4, 'مفيش حد معتمد'); tr.style.background = '#fff7e6'; }
+        });
+        msg.textContent = 'اتعبّت ' + list.length + ' معامل للخط ' + (lv || '(كل الخطوط)') + '.';
+      };
+    }
+    const tb2 = app.querySelector('table.frm2 tbody');
+    if (tb2) tb2.addEventListener('input', function (ev) {
+      const inp = ev.target;
+      if (!inp || inp.getAttribute('data-c') !== '1') return;
+      const tr = inp.closest('tr');
+      if (!tr || !tr.getAttribute('data-param')) return;
+      const pid = tr.getAttribute('data-param');
+      const p = paramList().filter(function (x) { return String(x.id) === String(pid); })[0];
+      if (!p) return;
+      const ev2 = paramEval(p, inp.value);
+      const ins = tr.querySelectorAll('[data-c]');
+      if (ins[4] && ev2.txt) { ins[4].value = ev2.txt; ins[4].dispatchEvent(new Event('input', { bubbles: true })); }
+      if (ins[5] && ev2.dev) { ins[5].value = ev2.dev; ins[5].dispatchEvent(new Event('input', { bubbles: true })); }
+      tr.style.background = ev2.state === 'out' ? '#fdecec' : (ev2.state === 'noadopt' ? '#fff7e6' : '');
+    });
+  }
   /* السجل المقفول للقراءة فقط */
   if (r.closed) {
     Array.prototype.forEach.call(app.querySelectorAll('input,select,textarea'), function (x) { x.disabled = true; });
@@ -4322,7 +4373,15 @@ async function voicePlay(v) {
 let _draft = null;
 
 function delRec(id) {
-  if (!confirm('يتشال السجل ده من الشاشات ويبقى في سلة المحذوفات 48 ساعة؟ مسؤول النظام يقدر يرجّعه في أي وقت قبل كده.')) return;
+  const _r = allRecs().filter(function (r) { return r.id === id; })[0];
+  qmsDialog({
+    title: 'حذف سجل',
+    bodyHtml: 'هيتشال السجل <b>' + esc(recLabel(_r)) + '</b> من الشاشات، ويروح سلة المحذوفات 48 ساعة. مسؤول النظام يقدر يرجّعه قبل كده.',
+    ok: 'احذف السجل', danger: true,
+    onOk: function () { delRecDo(id); }
+  });
+}
+function delRecDo(id) {
   let _gone = null;
   try { _gone = allRecs().filter(function (r) { return r.id === id; })[0] || null; } catch (e) {}
   try {
@@ -5674,30 +5733,173 @@ function recClose(id){
   const r = allRecs().filter(function(x){ return String(x.id)===String(id); })[0];
   if(!r) return;
   const who = (sbSession()||{}).email || r.by || '';
-  const nm = prompt('اسم من يقفل السجل:', who);
-  if(nm===null) return;
-  const role = prompt('الدور (qgm/qm/qa/qa_mgr/qc/member):', recRoleNow() || 'qa');
-  if(role===null) return;
-  if(!String(nm).trim()){ toast('القفل محتاج اسم.', 'err'); return; }
-  r.closed = { by: String(nm).trim(), role: String(role||'').trim(), at: new Date().toISOString() };
-  r.status = 'closed';
-  upsert(ST.recs, r); syEnqueue(); schedulePush();
-  try { if(typeof qnAdd==='function') qnAdd({ type:'rec.closed', key:'rc:'+r.id, title:'سجل اتقفل: '+(r.code||'')+(r.no?(' • '+r.no):''), body:'بواسطة '+r.closed.by }); } catch(e){}
-  toast('السجل اتقفل.', 'ok');
-  go('recs');
+  qmsDialog({
+    title: 'قفل السجل وتوقيعه',
+    bodyHtml: 'السجل <b>' + esc(recLabel(r)) + '</b> هيتقفل بعد الحفظ: مش هينفع يتعدّل غير بإعادة فتح مسبب، والاسم والدور والتاريخ بيتسجلوا على القفل.',
+    ok: 'اقفل السجل',
+    fields: [
+      { k:'nm', label:'اسم من يقفل السجل', type:'text', value: who },
+      { k:'role', label:'الدور', type:'select', value: recRoleNow() || 'qa', options: [
+        {v:'qgm',t:'مدير عام الجودة'},{v:'qm',t:'مدير جودة'},{v:'qa',t:'مدير توكيد جودة'},{v:'qa_mgr',t:'مدير توكيد'},{v:'qc',t:'مدير مراقبة جودة'},{v:'member',t:'عضو'}
+      ]}
+    ],
+    onOk: function (v) {
+      if (!String(v.nm||'').trim()) { toast('القفل محتاج اسم.', 'err'); return; }
+      r.closed = { by: String(v.nm).trim(), role: String(v.role||'').trim(), at: new Date().toISOString() };
+      r.status = 'closed';
+      upsert(ST.recs, r); syEnqueue(); schedulePush();
+      try { if(typeof qnAdd==='function') qnAdd({ type:'rec.closed', key:'rc:'+r.id, title:'سجل اتقفل: '+(r.code||'')+(r.no?(' • '+r.no):''), body:'بواسطة '+r.closed.by }); } catch(e){}
+      toast('السجل اتقفل.', 'ok');
+      go('recs');
+    }
+  });
 }
 function recReopen(id){
   const r = allRecs().filter(function(x){ return String(x.id)===String(id); })[0];
   if(!r || !r.closed) return;
-  const why = prompt('سبب إعادة الفتح (إلزامي):','');
-  if(why===null) return;
-  if(!String(why).trim()){ toast('إعادة الفتح محتاجة سبب مكتوب.', 'err'); return; }
-  r.reopen = (r.reopen||[]).concat([{ by:(sbSession()||{}).email||'', at:new Date().toISOString(), why:String(why).trim(), was:r.closed }]);
-  r.closed = null; r.status = 'draft';
-  upsert(ST.recs, r); syEnqueue(); schedulePush();
-  toast('السجل اتفتح تاني — السبب متسجل.', 'ok');
-  go('recs');
+  qmsDialog({
+    title: 'إعادة فتح السجل',
+    bodyHtml: 'السجل <b>' + esc(recLabel(r)) + '</b> مقفول. هيتفتح للتعديل، والسبب اللي هتكتبه هيتسجل في التتبع مع اللي كان مقفله.',
+    ok: 'افتح السجل',
+    fields: [{ k:'why', label:'سبب إعادة الفتح (إلزامي)', type:'textarea', ph:'مثال: قيمة اتسجلت غلط والصح في تقرير المعمل' }],
+    onOk: function (v) {
+      const why = String(v.why||'').trim();
+      if (!why) { toast('إعادة الفتح محتاجة سبب مكتوب.', 'err'); return; }
+      r.reopen = (r.reopen||[]).concat([{ by:(sbSession()||{}).email||'', at:new Date().toISOString(), why:why, was:r.closed }]);
+      r.closed = null; r.status = 'draft';
+      upsert(ST.recs, r); syEnqueue(); schedulePush();
+      toast('السجل اتفتح تاني — السبب متسجل.', 'ok');
+      go('recs');
+    }
+  });
 }
+
+
+
+/* ================= سجل المعاملات (PR-F009 اللي بيتوسّع) ================= */
+function paramList(){ try { return listOf(ST.params); } catch(e){ return []; } }
+function paramActive(){ return paramList().filter(function(p){ return p && p.active !== false; }); }
+function paramByLine(line){
+  const L = String(line||'').trim();
+  return paramActive().filter(function(p){ return !L || !p.line || String(p.line).trim() === L; });
+}
+function paramSave(p){
+  if(!p.id) p.id = uid('pm');
+  p.updated_at = new Date().toISOString();
+  p.by = (sbSession()||{}).email || p.by || '';
+  upsert(ST.params, p); syEnqueue(); schedulePush();
+}
+function paramEdit(p){
+  const isNew = !p;
+  const cur = p || { name:'', line:'', unit:'', min:'', max:'', approved_by:'', approved_at:'', ref_type:'', ref:'', active:true };
+  qmsDialog({
+    title: isNew ? 'معامل جديد' : 'تعديل معامل',
+    bodyHtml: 'المعامل بيتسجل بحدوده المعتمدة مرة واحدة، والوردية بتسجل الفعلي في PR-F009. اللي مش معتمد بيتكتب «مفيش حد معتمد» ومش بيتقدم كإنه متحكم فيه.',
+    ok: isNew ? 'أضف المعامل' : 'حفظ التعديل',
+    fields: [
+      { k:'name', label:'اسم المعامل بكلام المصنع', type:'text', value: cur.name, ph:'سرعة الخط / زمن التبريد / حرارة التعبئة / حساسية كاشف المعادن' },
+      { k:'line', label:'الخط أو الماكينة أو العملية', type:'text', value: cur.line, ph:'خط 1 / ماكينة النفخ / خط التعبئة' },
+      { k:'unit', label:'الوحدة', type:'text', value: cur.unit, ph:'عبوة/ساعة أو لتر/ساعة أو °م أو مم' },
+      { k:'min', label:'الحد الأدنى', type:'text', value: cur.min },
+      { k:'max', label:'الحد الأعلى', type:'text', value: cur.max },
+      { k:'approved_by', label:'مين اعتمد الحد', type:'text', value: cur.approved_by },
+      { k:'approved_at', label:'تاريخ الاعتماد', type:'text', value: cur.approved_at, ph:'YYYY-MM-DD' },
+      { k:'ref_type', label:'المرجع من إيه', type:'select', value: cur.ref_type || 'validation', options: [
+        {v:'validation',t:'تحقق (Validation)'},{v:'spec',t:'مواصفة'},{v:'clause',t:'بند قياسي'},{v:'other',t:'حاجة تانية'}
+      ]},
+      { k:'ref', label:'رقم المرجع', type:'text', value: cur.ref, ph:'رقم تقرير التحقق أو المواصفة' }
+    ],
+    onOk: function(v){
+      if(!String(v.name||'').trim()){ toast('المعامل محتاج اسم.', 'err'); return; }
+      const nm = String(v.name).trim(), ln = String(v.line||'').trim();
+      const dup = paramList().filter(function(x){ return x.id !== cur.id && String(x.name).trim() === nm && String(x.line||'').trim() === ln; })[0];
+      if(dup){ toast('المعامل ده مسجل بالفعل على نفس الخط.', 'err'); return; }
+      const p2 = Object.assign({}, cur, {
+        name: nm, line: ln, unit: String(v.unit||'').trim(),
+        min: String(v.min||'').trim(), max: String(v.max||'').trim(),
+        approved_by: String(v.approved_by||'').trim(), approved_at: String(v.approved_at||'').trim(),
+        ref_type: v.ref_type || 'validation', ref: String(v.ref||'').trim(), active: cur.active !== false
+      });
+      paramSave(p2); toast('المعامل اتسجل.', 'ok'); render();
+    }
+  });
+}
+function paramHasLimit(p){ return String(p.min||'').trim() !== '' || String(p.max||'').trim() !== ''; }
+function paramEval(p, val){
+  const x = parseFloat(String(val).replace(/[^\d.\-]/g,''));
+  if(!paramHasLimit(p)) return { state:'noadopt', txt:'مفيش حد معتمد', dev:'' };
+  if(isNaN(x)) return { state:'empty', txt:'', dev:'' };
+  const mn = parseFloat(String(p.min||'').replace(/[^\d.\-]/g,''));
+  const mx = parseFloat(String(p.max||'').replace(/[^\d.\-]/g,''));
+  if(!isNaN(mn) && x < mn) return { state:'out', txt:'خارج الحد (أقل)', dev:(x-mn).toFixed(2)+' تحت الأدنى' };
+  if(!isNaN(mx) && x > mx) return { state:'out', txt:'خارج الحد (أعلى)', dev:'+'+(x-mx).toFixed(2)+' فوق الأعلى' };
+  return { state:'ok', txt:'داخل الحد', dev:'' };
+}
+function paramsPage(){
+  const app = $('app');
+  const rows = paramList();
+  const canWrite = !isRO() && ['qgm','qm','qa','qa_mgr','member'].indexOf(String(CLOUD.role||'')) >= 0;
+  const lines = {};
+  rows.forEach(function(p){ const k = String(p.line||'—'); (lines[k] = lines[k]||[]).push(p); });
+  const body = Object.keys(lines).length ? Object.keys(lines).map(function(ln){
+    return '<div class="card"><b>' + esc(ln) + '</b>' +
+      '<table class="tbl" style="width:100%;border-collapse:collapse;margin-top:6px">' +
+      '<tr><th>المعامل</th><th>الوحدة</th><th>الحد الأدنى</th><th>الحد الأعلى</th><th>اعتمده</th><th>المرجع</th><th></th></tr>' +
+      lines[ln].map(function(p){
+        const noLimit = !paramHasLimit(p);
+        return '<tr><td>' + esc(p.name||'') + '</td><td>' + esc(p.unit||'—') + '</td><td>' + esc(p.min||'—') + '</td><td>' + esc(p.max||'—') + '</td>' +
+          '<td>' + (p.approved_by ? esc(p.approved_by) + (p.approved_at ? (' • ' + esc(p.approved_at)) : '') : '<b style="color:#b45309">مفيش اعتماد</b>') + '</td>' +
+          '<td>' + esc(p.ref || '—') + '</td>' +
+          '<td>' + (canWrite ? '<button class="btn s" onclick="paramEdit(' + "'" + esc(p.id) + "'" + ')">تعديل</button>' : '') + '</td></tr>';
+      }).join('') + '</table></div>';
+  }).join('') : '<div class="card mut">' + (canWrite
+    ? 'مفيش معاملات مسجلة لسه. أول معامل تسجله بيبقى له حد معتمد، وبعدها PR-F009 بيجي بالمعاملات جاهزة.'
+    : 'مفيش معاملات مسجلة، ودورك مش بيسمح بإضافة معاملات — دي شغلة الإنتاج واعتماد الجودة.') + '</div>';
+
+  const noLimit = rows.filter(function(p){ return !paramHasLimit(p) || !p.approved_by; });
+  const warn = noLimit.length ? '<div class="warn" style="margin-bottom:8px"><b>' + noLimit.length + ' معامل من غير حد معتمد أو من غير اعتماد.</b> ده مش «متطابق» — ده معناه إن التحقق ناقص. المعاملات دي بتظهر في PR-F009 بالنص «مفيش حد معتمد».</div>' : '';
+
+  app.innerHTML = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+    '<b>سجل المعاملات</b>' +
+    (canWrite ? '<button class="btn" id="pmAdd">أضف معامل</button>' : '') + '</div>' +
+    '<p class="mut" style="font-size:12px;margin:6px 0 0">كل معامل بحدوده المعتمدة: الاسم بكلام المصنع، الخط، الوحدة، الحد الأدنى والأعلى، مين اعتمده وامتى والمرجع. الوردية بتسجل الفعلي من PR-F009 «شروط العملية» — نفس النموذج، مفيش نموذج جديد.</p></div>' +
+    warn + body;
+  const b = $('pmAdd'); if(b) b.onclick = function(){ paramEdit(null); };
+}
+
+/* ================= تأكيد داخل الصفحة (مش dialog المتصفح) ================= */
+function qmsDialog(opts){
+  const old=document.getElementById('qmsDlg'); if(old) old.remove();
+  const d=document.createElement('div');
+  d.id='qmsDlg';
+  d.setAttribute('dir','rtl');
+  d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:99999;padding:16px';
+  const fields=(opts.fields||[]).map(function(f,i){
+    const id='qf'+i;
+    if(f.type==='select') return '<label style="display:block;margin:10px 0 3px;font-size:12px">'+esc(f.label)+'</label><select id="'+id+'" style="width:100%;padding:9px;border:1px solid #bbb;border-radius:6px">'+(f.options||[]).map(function(o){return '<option value="'+esc(o.v)+'"'+(String(o.v)===String(f.value)?' selected':'')+'>'+esc(o.t)+'</option>';}).join('')+'</select>';
+    if(f.type==='textarea') return '<label style="display:block;margin:10px 0 3px;font-size:12px">'+esc(f.label)+'</label><textarea id="'+id+'" rows="3" style="width:100%;padding:9px;border:1px solid #bbb;border-radius:6px">'+esc(f.value||'')+'</textarea>';
+    return '<label style="display:block;margin:10px 0 3px;font-size:12px">'+esc(f.label)+'</label><input id="'+id+'" type="text" value="'+esc(f.value||'')+'" placeholder="'+esc(f.ph||'')+'" style="width:100%;padding:9px;border:1px solid #bbb;border-radius:6px">';
+  }).join('');
+  d.innerHTML='<div style="background:#fff;color:#111;border-radius:12px;max-width:470px;width:100%;padding:18px;box-shadow:0 12px 44px rgba(0,0,0,.32)">'+
+    '<div style="font-size:16px;font-weight:700">'+esc(opts.title||'')+'</div>'+
+    '<div style="font-size:13px;margin:8px 0 4px;line-height:1.6">'+(opts.bodyHtml||esc(opts.body||''))+'</div>'+
+    fields+
+    '<div style="display:flex;gap:8px;margin-top:16px">'+
+    '<button id="qmsDlgOk" class="btn" style="'+(opts.danger?'background:#c62828;border-color:#c62828;color:#fff':'')+'">'+esc(opts.ok||'موافق')+'</button>'+
+    '<button id="qmsDlgNo" class="btn s">إلغاء</button></div></div>';
+  document.body.appendChild(d);
+  const close=function(){ d.remove(); };
+  d.querySelector('#qmsDlgNo').onclick=close;
+  d.onclick=function(e){ if(e.target===d) close(); };
+  d.querySelector('#qmsDlgOk').onclick=function(){
+    const vals={};
+    (opts.fields||[]).forEach(function(f,i){ const el=d.querySelector('#qf'+i); vals[f.k]=el?el.value:''; });
+    close();
+    if(opts.onOk) opts.onOk(vals);
+  };
+  const first=d.querySelector('input,textarea,select'); if(first) setTimeout(function(){ first.focus(); },60);
+}
+function recLabel(r){ return r ? ((r.code||'')+(r.no?(' • '+r.no):'')+(r.title?(' — '+r.title):'')) : ''; }
 
 /* ================= المرفقات: مكوّن واحد لكل السجلات ================= */
 function attExt(m){ const x=String(m||'').toLowerCase();
@@ -5765,7 +5967,12 @@ function attAdd(rec, file, repaint){
 }
 function attDel(rec, i, repaint){
   const list=attList(rec); const a=list[i]; if(!a) return;
-  if(!confirm('يتشال المرفق «'+(a.n||'')+'» من السجل ومن البكت؟')) return;
+  qmsDialog({ title:'حذف مرفق', danger:true, ok:'احذف المرفق',
+    bodyHtml:'هيتشال المرفق <b>'+esc(a.n||'ملف')+'</b> ('+esc(attSize(a.s))+') من السجل <b>'+esc(recLabel(rec))+'</b> ومن البكت. مش هينفع يترجع.',
+    onOk: function(){ attDelDo(rec, i, repaint); } });
+  return;
+}
+function attDelDo(rec, i, repaint){
   const rest=list.filter(function(_,k){ return k!==i; });
   const finish=function(){
     rec.attachments=rest; upsert(ST.recs, rec); syEnqueue(); schedulePush();
@@ -8892,7 +9099,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-109';
+window.QMS_BUILD = '2026-12-10-110';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -11695,11 +11902,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-109"></script>
-<script src="insp-print.js?v=2026-12-10-109"></script>
-<script src="insp-screen.js?v=2026-12-10-109"></script>
-<script src="insp-catalog.js?v=2026-12-10-109"></script>
-<script src="insp-editor.js?v=2026-12-10-109"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-109"></script>
+<script src="insp-engine.js?v=2026-12-10-110"></script>
+<script src="insp-print.js?v=2026-12-10-110"></script>
+<script src="insp-screen.js?v=2026-12-10-110"></script>
+<script src="insp-catalog.js?v=2026-12-10-110"></script>
+<script src="insp-editor.js?v=2026-12-10-110"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-110"></script>
 <script src="qms-sync.js"></script>
 </body></html>
