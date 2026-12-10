@@ -359,7 +359,11 @@
 
   function caveatText(t) {
     var bits = [];
-    bits.push('الرقم ده اللي الملف يثبته النهاردة (' + t.covered + ' بند من ' + t.scored + ')، مش حكم على الشغل.');
+    if (t.scored) {
+      bits.push('الرقم ده اللي الملف يثبته النهاردة (' + t.covered + ' بند من ' + t.scored + ')، مش حكم على الشغل.');
+    } else {
+      bits.push('لسه ما اترفعش إثبات على أي بند من ' + t.items + '، والرقم بيبدأ يتحرك من أول إثبات تسجله.');
+    }
     if (t.unverifiable) bits.push(t.unverifiable + ' بند محتاج إثبات يدوي ومش داخل في الحساب.');
     if (t.na) bits.push(t.na + ' بند مش منطبق على النشاط.');
     return bits.join(' ');

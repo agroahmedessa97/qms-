@@ -76,12 +76,12 @@
       '<div class="meta"><span>الجهة: ' + esc((ctx.catalog.authorities.filter(function (a) { return a.id === cl.authority; })[0] || {}).name || '') + '</span>' +
       '<span>القائمة: ' + esc(cl.code || '') + ' إصدار ' + esc(cl.edition || '01') + '</span>' +
       '<span>تاريخ الطباعة: ' + esc(new Date(run.at).toLocaleDateString('ar-EG')) + '</span></div>' +
-      '<div class="kpi"><div><b>' + pct(run.overall.pct) + '</b>الجاهزية</div>' +
+      '<div class="kpi"><div><b>' + (run.totals.scored ? pct(run.overall.pct) : 'لسه ما اترفعش إثبات') + '</b>الجاهزية</div>' +
       '<div><b>' + (run.totals.scored ? run.totals.covered + ' من ' + run.totals.scored
         : run.totals.covered + ' من ' + run.totals.items) + '</b>' + (run.totals.scored ? 'بند مغطى' : 'بند متأكد') + '</div>' +
       '<div><b>' + run.gaps.length + '</b>بند ناقص</div>' +
       '<div><b>' + run.totals.unverifiable + '</b>إثبات يدوي</div>' +
-      '<div><b>' + (run.overall.verdict === 'pass' ? 'مطابق' : run.overall.verdict === 'fail' ? 'غير مطابق' : 'غير مكتمل') + '</b>الحكم</div></div>' +
+      '<div><b>' + (run.overall.verdict === 'pass' ? 'مطابق' : run.overall.verdict === 'fail' ? 'غير مطابق' : (run.totals.scored ? 'غير مكتمل' : 'لسه ما بدأتش')) + '</b>الحكم</div></div>' +
       '<div class="note">' + esc(run.caveat) + '</div>' +
       '<h2>نتيجة الفئات حسب قاعدة الجهة</h2>' +
       '<table><colgroup><col style="width:28%"><col style="width:16%"><col style="width:18%"><col style="width:16%"><col style="width:22%"></colgroup>' +

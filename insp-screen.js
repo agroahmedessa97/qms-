@@ -33,17 +33,19 @@
   function heroHTML(run, checklist, ctx) {
     var t = run.totals;
     var vClass = run.overall.verdict;
+    var none = !run.totals.scored;
     var vText = vClass === 'pass' ? 'مطابق لقاعدة ' + authorityName(ctx.catalog, checklist.authority)
-      : vClass === 'fail' ? 'غير مطابق' : 'مش قادر أحكم';
+      : vClass === 'fail' ? 'غير مطابق' : (none ? 'لسه ما بدأتش' : 'مش قادر أحكم');
     return '' +
       '<div class="insp-hero">' +
         '<p class="insp-sentence"><b>أكبر سبب للرقم ده:</b> ' + esc((run.reason && run.reason.sentence) || '') +
           ((run.reason && run.reason.action) ? ' ' + esc(run.reason.action) : '') +
           '<span class="insp-sub" style="display:block;margin-top:4px">والرقم ده اللي الملف يثبته النهاردة، مش حكم على الشغل.</span></p>' +
         '<div class="insp-hero-main">' +
-          '<div class="insp-hero-num"><div class="insp-big">' + pctTxt(run.overall.pct) + '</div>' +
+          '<div class="insp-hero-num"><div class="insp-big' + (none ? ' insp-big-txt' : '') + '">' +
+            (none ? 'لسه ما اترفعش إثبات' : pctTxt(run.overall.pct)) + '</div>' +
             '<div class="insp-sub">' + (t.scored ? t.covered + ' بند مغطى من ' + t.scored + ' بند محتسب'
-              : t.covered + ' من ' + t.items + ' بند متأكد — والباقي محتاج إثبات') + '</div></div>' +
+              : t.unverifiable + ' بند محتاج إثبات — والرقم بيبدأ يتحرك من أول إثبات تسجله') + '</div></div>' +
           '<div class="insp-hero-verdict"><span class="insp-verdict ' + vClass + '">' + esc(vText) + '</span>' +
             (run.overall.headline && run.overall.verdict === 'fail' ? '<div class="insp-sub" style="margin-top:10px;line-height:1.7">' + esc(run.overall.headline) + '</div>' : '') +
           '</div>' +
