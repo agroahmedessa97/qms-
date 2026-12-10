@@ -2083,7 +2083,14 @@ async function chainAct(id, action, note) {
   }
   r.chain = ch;
   r.chain_rev = Number(fresh.rev || r.chain_rev || 0) + 1;
-  upsert(ST.recs, r); syEnqueue(); schedulePush();
+  upsert(ST.recs, r); syEnqueue();
+  /* الاعتماد مش بينجح غير لما السيرفر يستلمه فعلاً — مفيش «اتعتمد» على الجهاز بس */
+  try { await syFlush(); } catch (e) {}
+  if (syQ().some(function (x) { return x.id === ('rec|' + r.id); })) {
+    toast('الخطوة اتسجلت على الجهاز بس السيرفر ما استلمهاش. اضغط تحديث وأعد المحاولة.', 'err');
+    return;
+  }
+  setSaveState('saved');
   try { qmsLog(r.id, action === 'approve' ? 'chain-approve' : 'chain-reject', { step: i, label: st.label, note: note || '' }); } catch (e) {}
   toast(action === 'approve' ? ('اتعتمدت خطوة: ' + st.label) : ('اترجع للخطوة السابقة بسبب: ' + (note || '—')), 'ok');
   go('queue');
@@ -2743,7 +2750,7 @@ async function sbPutRow(rco, kind, rec_key, data) {
 }
 async function syFlush() {
   if (!SB_ON) { setSaveState('local'); return { pushed: 0 }; }
-  if (SY_BUSY) { if (Date.now() - (SY_BUSY_AT || 0) < 45000) return { busy: true }; SY_BUSY = false; }
+  if (SY_BUSY) { if (Date.now() - (SY_BUSY_AT || 0) < 45000) { syArmRetry(1200); return { busy: true }; } SY_BUSY = false; }
   if (!CLOUD.company) return { pushed: 0 };
   if (!navigator.onLine) { setSaveState('pending'); return { offline: true }; }
   SY_BUSY = true; SY_BUSY_AT = Date.now();
