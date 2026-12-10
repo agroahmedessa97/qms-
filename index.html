@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-98">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-103">
 </head>
 
 <body>
@@ -8652,7 +8652,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-97';
+window.QMS_BUILD = '2026-12-10-103';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -9150,6 +9150,17 @@ function lgPanel() {
     '<input id="lgSteps" placeholder="إيه الخطوات" value="' + esc(ans.steps || '') + '" />' +
     '<input id="lgRecs" placeholder="إيه السجلات الناتجة" value="' + esc(ans.records || '') + '" />' +
     '</div>' +
+    '<div class="card" style="margin-top:12px" id="lgAssessCard">' +
+    '<b>قياس المستند على المواصفة وتعديله</b>' +
+    '<p class="mut" style="font-size:12px;margin:4px 0">بياخد نفس المستند، يقيسه بنداً بند، ويوريك الناقص. مفيش «مغطى» غير لما يكون فيه اقتباس حرفي من المستند.</p>' +
+    '<div class="bar" id="lgStds" style="gap:6px;flex-wrap:wrap"></div>' +
+    '<div class="bar" style="margin-top:8px;gap:8px;flex-wrap:wrap">' +
+    '<button class="btn" id="lgAssessGo">قيّم المستند</button>' +
+    '<button class="btn s" id="lgReviseGo" disabled>اعمل نسخة معدّلة</button>' +
+    '<button class="btn s" id="lgRevPrint" disabled>اطبع الإصدار المعدّل</button>' +
+    '</div>' +
+    '<div id="lgAssessOut" style="margin-top:8px"></div>' +
+    '</div>' +
     '<div class="bar" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
     '<button class="btn" id="lgSave">حفظ كمستند</button>' +
     '<button class="btn s" id="lgProc">ولّد مسودة إجراء</button>' +
@@ -9209,6 +9220,11 @@ function lgPanel() {
   };
   $('lgSave').onclick = function () { lgSave(it, pm); };
   $('lgProc').onclick = function () { lgProc(it, pm); };
+  LG_ASSESS = null; LG_REVISED = null;
+  lgStdChips(it);
+  if ($('lgAssessGo')) $('lgAssessGo').onclick = function () { lgAssessRun(it, pm); };
+  if ($('lgReviseGo')) $('lgReviseGo').onclick = function () { lgReviseRun(it, pm); };
+  if ($('lgRevPrint')) $('lgRevPrint').onclick = function () { lgRevPrint(it); };
   $('lgDrop').onclick = async function () {
     try { await sbFetch('/rest/v1/qms_import_items?id=eq.' + it.id, { method: 'DELETE' }); } catch (e) {}
     await lgLoad(); lgPaint(); $('lgPanel').innerHTML = '';
@@ -9231,6 +9247,252 @@ function lgBuildForm(it) {
     active: true,
     legacy: { item: it.id, file: it.storage_path, name: it.filename, at: new Date().toISOString(), by: it.detected_by }
   };
+}
+
+/* ===== قياس المستند على المواصفة (تعديل على المستند نفسه مش مستند جديد) ===== */
+const LG_STD_ORDER = ['nfsa', 'iso', 'nfsa-dec'];
+let LG_STD_PICK = [];
+let LG_ASSESS = null;
+let LG_REVISED = null;
+
+function lgStdName(k) { return (typeof COV_STD !== 'undefined' && COV_STD[k] && COV_STD[k].name) || k; }
+
+function lgStdChips(it) {
+  const host = $('lgStds');
+  if (!host) return;
+  const keys = (typeof COV_STD !== 'undefined') ? LG_STD_ORDER.filter(function (k) { return !!COV_STD[k]; }) : [];
+  if (!LG_STD_PICK.length) LG_STD_PICK = keys.indexOf('nfsa') >= 0 ? ['nfsa'] : keys.slice(0, 1);
+  host.innerHTML = keys.map(function (k) {
+    const on = LG_STD_PICK.indexOf(k) >= 0;
+    return '<button class="btn s" data-lgstd="' + esc(k) + '"' + (on ? ' style="outline:2px solid var(--brand-700)"' : '') + '>' + esc(lgStdName(k)) + '</button>';
+  }).join('') + '<span class="mut" style="font-size:11px">اختار مواصفة أو أكتر — كل بند بيتحسب على مواصفته</span>';
+  Array.prototype.forEach.call(host.querySelectorAll('[data-lgstd]'), function (b) {
+    b.onclick = function () {
+      const k = b.getAttribute('data-lgstd');
+      const i = LG_STD_PICK.indexOf(k);
+      if (i >= 0) LG_STD_PICK.splice(i, 1); else LG_STD_PICK.push(k);
+      if (!LG_STD_PICK.length) LG_STD_PICK = [k];
+      lgStdChips(it);
+    };
+  });
+}
+
+function lgClausesFor(keys) {
+  const out = [];
+  keys.forEach(function (k) {
+    const std = (typeof COV_STD !== 'undefined') ? COV_STD[k] : null;
+    if (!std || !std.rows) return;
+    out.push({ key: k, name: std.name || k, clauses: std.rows.slice(0, 60).map(function (r) { return { c: r.c, t: r.t }; }) });
+  });
+  return out;
+}
+
+async function lgAssessRun(it, pm) {
+  const ses = sbSession();
+  if (!SB_ON || !ses) { if (pm) pm('محتاج اتصال.'); return; }
+  const rawEl = $('lgRaw');
+  const text = String((rawEl && rawEl.value) || (it.payload && it.payload.text) || '');
+  if (!text.trim()) { if (pm) pm('مفيش نص مقروء من الملف.'); return; }
+  const standards = lgClausesFor(LG_STD_PICK);
+  if (!standards.length) { if (pm) pm('اختار مواصفة الأول.'); return; }
+  const out = $('lgAssessOut');
+  if (out) out.innerHTML = '<p class="mut">بني قيس المستند على ' + standards.length + ' مواصفة — ممكن ياخد نص دقيقة…</p>';
+  if (pm) pm('بقيّم المستند…');
+  try {
+    const r = await fetch(SB_URL + '/functions/v1/qms-import-ai', {
+      method: 'POST',
+      headers: { apikey: SB_KEY, Authorization: 'Bearer ' + ses.access_token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'assess', text: text, doc_title: (it.payload && it.payload.title) || it.filename, standards: standards })
+    });
+    const j = await r.json();
+    if (!j || !j.ok) throw new Error((j && j.error) || 'فشل القياس');
+    LG_ASSESS = j;
+    LG_REVISED = null;
+    lgAssessPaint(it);
+    const rev = $('lgReviseGo'); if (rev) rev.disabled = !(j.items || []).some(function (x) { return x.state !== 'covered'; });
+    const pr = $('lgRevPrint'); if (pr) pr.disabled = true;
+    if (pm) pm('القياس خلص — ' + j.counts.covered + ' مغطى، ' + j.counts.partial + ' جزئي، ' + j.counts.missing + ' ناقص.');
+  } catch (e) {
+    if (out) out.innerHTML = '<p class="warn">فشل القياس: ' + esc(String((e && e.message) || e)) + '</p>';
+    if (pm) pm('فشل القياس.');
+  }
+}
+
+function lgAssessPaint(it) {
+  const out = $('lgAssessOut');
+  if (!out || !LG_ASSESS) return;
+  const items = LG_ASSESS.items || [];
+  const byStd = {};
+  items.forEach(function (x) { (byStd[x.std] = byStd[x.std] || []).push(x); });
+  let h = '<div class="bar" style="gap:6px;flex-wrap:wrap"><span class="pill">مغطى ' + LG_ASSESS.counts.covered + '</span><span class="pill">جزئي ' + LG_ASSESS.counts.partial + '</span><span class="pill">ناقص ' + LG_ASSESS.counts.missing + '</span>' +
+    (LG_ASSESS.truncated ? '<span class="mut" style="font-size:11px">اتقاس أول ٤٢ بند لكل مواصفة</span>' : '') + '</div>';
+  Object.keys(byStd).forEach(function (k) {
+    h += '<div style="margin-top:8px"><b style="font-size:12px">' + esc(lgStdName(k)) + '</b>' +
+      '<table class="tbl" style="margin-top:4px"><thead><tr><th>البند</th><th>العنوان</th><th>الحالة</th><th>الاقتباس من المستند</th></tr></thead><tbody>' +
+      byStd[k].map(function (x) {
+        const st = x.state === 'covered' ? '<b style="color:var(--ok)">مغطى</b>' : (x.state === 'partial' ? '<b style="color:var(--warn)">جزئي</b>' : '<b style="color:var(--bad)">ناقص</b>');
+        return '<tr><td><bdi dir="ltr">' + esc(x.c) + '</bdi></td><td>' + esc(x.t) + '</td><td>' + st +
+          (x.state === 'covered' && x.quote_verified ? ' ✓' : '') + '</td><td style="font-size:11px">' +
+          (x.quote ? esc(x.quote) + (x.quote_verified ? '' : ' <span class="mut">(مش حرفي — اتحسب جزئي)</span>') : '<span class="mut">—</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  });
+  h += '<div id="lgRevBox" style="margin-top:10px"></div>';
+  out.innerHTML = h;
+  if (LG_REVISED) lgRevPaint(it);
+}
+
+function lgApplyEdits(text, edits) {
+  let outText = text;
+  let applied = 0;
+  (edits || []).forEach(function (e) {
+    if (!e.anchor_verified || !e.add) return;
+    const i = outText.indexOf(e.anchor_match || e.anchor);
+    if (i < 0) return;
+    const at = i + String(e.anchor_match || e.anchor).length;
+    outText = outText.slice(0, at) + '\n' + e.add + outText.slice(at);
+    applied++;
+  });
+  return { text: outText, applied: applied };
+}
+
+async function lgReviseRun(it, pm) {
+  const ses = sbSession();
+  if (!SB_ON || !ses || !LG_ASSESS) return;
+  const rawEl = $('lgRaw');
+  const text = String((rawEl && rawEl.value) || '');
+  const gaps = (LG_ASSESS.items || []).filter(function (x) { return x.state !== 'covered'; });
+  if (!gaps.length) { if (pm) pm('مفيش فجوات — المستند مغطي كل البنود المختارة.'); return; }
+  const meta = { code: String($('lgCode').value || it.code || ''), title: (it.payload && it.payload.title) || it.filename, dept: String($('lgDept').value || ''), rev: '01' };
+  try {
+    let cur = text, allEdits = [], verified = 0, batches = 0;
+    for (let i = 0; i < gaps.length && batches < 4; i += 8) {
+      batches++;
+      if (pm) pm('بكتب الإضافات — دفعة ' + batches + ' من ' + Math.min(4, Math.ceil(gaps.length / 8)) + '…');
+      const r = await fetch(SB_URL + '/functions/v1/qms-import-ai', {
+        method: 'POST',
+        headers: { apikey: SB_KEY, Authorization: 'Bearer ' + ses.access_token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'revise', text: cur, gaps: gaps.slice(i, i + 8), meta: meta })
+      });
+      const j = await r.json();
+      if (!j || !j.ok) continue;
+      const ap = lgApplyEdits(cur, j.edits);
+      cur = ap.text;
+      verified += (j.verified || 0);
+      allEdits = allEdits.concat(j.edits || []);
+    }
+    if (!allEdits.length) throw new Error('الموديل مارجّعش إضافات — جرّب تاني.');
+    LG_REVISED = { edits: allEdits, verified: verified, applied: lgApplyEdits(text, allEdits).applied, text: cur };
+    lgRevPaint(it);
+    const pr = $('lgRevPrint'); if (pr) pr.disabled = false;
+    if (pm) pm('النسخة المعدّلة جاهزة — ' + allEdits.length + ' إضافة في ' + batches + ' دفعة (' + verified + ' مربوطة بجملة من المستند). راجعها وبعدين احفظ الإصدار.');
+  } catch (e) {
+    if (pm) pm('فشل التعديل: ' + String((e && e.message) || e));
+  }
+}
+
+function lgTextToBlocks(txt) {
+  const t = String(txt || '');
+  if (/^\s*##\s+/m.test(t)) return procFromText(t);
+  const strip = function (x) { return String(x || '').replace(/[\u064B-\u0652\u0640]/g, '').replace(/\t/g, ' ').replace(/\s+/g, ' ').trim(); };
+  const blocks = [];
+  let cur = null, inHeader = true;
+  t.split(/\r?\n/).forEach(function (raw) {
+    const x = strip(raw);
+    if (!x) return;
+    const isHead = /^\d{1,2}[.)]\s*\S/.test(x) && x.length <= 70;
+    if (inHeader && !isHead) return;
+    if (isHead) { inHeader = false; cur = { h: x, b: '' }; blocks.push(cur); return; }
+    if (x.length <= 3) return;
+    if (!cur) { cur = { h: '', b: '' }; blocks.push(cur); }
+    cur.b += (cur.b ? '\n' : '') + x;
+  });
+  const out = blocks.filter(function (b) { return (b.h || b.b); });
+  return out.length ? out : [{ h: '', b: t }];
+}
+
+function lgRevPaint(it) {
+  const box = $('lgRevBox');
+  if (!box || !LG_REVISED) return;
+  box.innerHTML = '<b style="font-size:12px">النسخة المعدّلة (الإصدار الجديد)</b>' +
+    '<p class="mut" style="font-size:11px;margin:4px 0">الإضافات متحطة بعد الجملة اللي في المستند الأصلي. عدّل النص لو محتاج، وبعدين احفظ الإصدار — نفس الكود، إصدار جديد، والأصل بيتحفظ.</p>' +
+    '<textarea id="lgRevText" rows="14" style="width:100%;font-size:12px;line-height:1.8">' + esc(LG_REVISED.text) + '</textarea>' +
+    '<div class="bar" style="margin-top:6px;gap:8px;flex-wrap:wrap">' +
+    '<button class="btn" id="lgRevSave">حفظ كإصدار جديد من نفس المستند</button>' +
+    '<span class="mut" style="font-size:11px">' + LG_REVISED.applied + ' إضافة متحطة</span></div>';
+  $('lgRevSave').onclick = function () { lgRevSave(it); };
+  if (LG_REVISED.edits && LG_REVISED.edits.length) {
+    const add = document.createElement('div');
+    add.className = 'mut';
+    add.style.fontSize = '11px';
+    add.style.marginTop = '6px';
+    add.textContent = 'الإضافات: ' + LG_REVISED.edits.map(function (e) { return (e.clause || '?') + (e.anchor_verified ? '' : ' (مالقاش الجملة)'); }).join(' · ');
+    box.appendChild(add);
+  }
+}
+
+async function lgRevSave(it) {
+  const ta = $('lgRevText');
+  const txt = String((ta && ta.value) || '');
+  if (!txt.trim()) return;
+  const code = String($('lgCode').value || it.code || '');
+  const dept = String($('lgDept').value || it.detected_dept || '').toUpperCase();
+  const revOld = String((it.payload && it.payload.rev) || '00');
+  const revNew = ('0' + (parseInt(revOld, 10) + 1)).slice(-2);
+  const stamp = new Date().toISOString();
+  const summary = {
+    at: stamp, by: (sbSession() || {}).email || '',
+    stds: LG_STD_PICK.slice(), counts: LG_ASSESS ? LG_ASSESS.counts : null,
+    items: (LG_ASSESS && LG_ASSESS.items) ? LG_ASSESS.items.map(function (x) { return { std: x.std, c: x.c, t: x.t, state: x.state, quote_verified: !!x.quote_verified }; }) : [],
+    added: (LG_REVISED && LG_REVISED.edits) ? LG_REVISED.edits.map(function (e) { return { clause: e.clause, anchor_verified: !!e.anchor_verified }; }) : []
+  };
+  const kind = String($('lgKind').value || it.detected_kind || 'form');
+  try {
+    if (kind === 'form') {
+      let f = allForms().filter(function (x) { return String(x.id) === 'lg-' + it.id; })[0];
+      if (!f) { f = lgBuildForm(it); }
+      f.code = code; f.dept = dept; f.rev = revNew;
+      f.proc = { ar: lgTextToBlocks(txt), en: [], edited: true };
+      f.legacy = Object.assign({}, f.legacy || {}, { item: it.id, revFrom: revOld, revTo: revNew, at: stamp, assess: summary });
+      upsert(ST.forms, f);
+      it.payload = Object.assign({}, it.payload || {}, { rev: revNew, revised_text: txt, assess: summary, original_text: (it.payload && it.payload.text) || '' });
+    } else {
+      let d = allDocs().filter(function (x) { return String(x.id) === 'lg-' + it.id; })[0];
+      if (!d) {
+        d = { id: 'lg-' + it.id, type: 'GEN-99', title: (it.payload && it.payload.title) || it.filename, no: code, issuer: '', date: todayISO(), cadence: '', dept: dept, notes: '', files: [{ name: it.filename, path: it.storage_path }] };
+      }
+      d.no = code; d.dept = dept; d.rev = revNew;
+      d.proc_text = txt;
+      d.original_text = (it.payload && it.payload.text) || '';
+      d.legacy = Object.assign({}, d.legacy || {}, { item: it.id, revFrom: revOld, revTo: revNew, at: stamp, assess: summary });
+      upsert(ST.docs, d);
+      it.payload = Object.assign({}, it.payload || {}, { rev: revNew, revised_text: txt, assess: summary });
+    }
+    await sbFetch('/rest/v1/qms_import_items?id=eq.' + it.id, {
+      method: 'PATCH',
+      body: { status: 'revised', payload: it.payload || {}, detected_kind: kind, detected_dept: dept, code: code }
+    });
+    await lgLoad(); lgPaint();
+    const pm = function (t) { const el = $('lgPmsg'); if (el) el.textContent = t || ''; };
+    pm('اتحفظ إصدار ' + revNew + ' من نفس المستند ' + code + ' — الأصل محفوظ.');
+  } catch (e) {
+    const el = $('lgPmsg'); if (el) el.textContent = 'فشل الحفظ: ' + String((e && e.message) || e);
+  }
+}
+
+async function lgRevPrint(it) {
+  const txt = String((($('lgRevText') || {}).value) || (LG_REVISED && LG_REVISED.text) || (it && it.payload && it.payload.revised_text) || '');
+  if (!txt.trim()) return;
+  const code = String($('lgCode').value || it.code || '');
+  const dept = String($('lgDept').value || '');
+  const spec = {
+    title: 'إجراء: ' + ((it.payload && it.payload.title) || it.filename),
+    titleEn: 'Procedure: ' + code,
+    subtitle: deptName(dept) || 'نظام إدارة الجودة',
+    code: 'PR-' + code, codeLabel: 'كود الإجراء',
+    rev: ('0' + (parseInt(String((it.payload && it.payload.rev) || '00'), 10) + 1)).slice(-2),
+    revDate: todayISO(), dept: deptName(dept), deptEn: '', retention: '', date: fmtD(todayISO()), status: 'سارية'
+  };
+  doDocPrint(spec, lgTextToBlocks(txt), ['أعدّه', 'راجعه', 'اعتمده']);
 }
 
 async function lgSave(it, pm) {
@@ -11193,11 +11455,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-98"></script>
-<script src="insp-print.js?v=2026-12-10-98"></script>
-<script src="insp-screen.js?v=2026-12-10-98"></script>
-<script src="insp-catalog.js?v=2026-12-10-98"></script>
-<script src="insp-editor.js?v=2026-12-10-98"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-98"></script>
+<script src="insp-engine.js?v=2026-12-10-103"></script>
+<script src="insp-print.js?v=2026-12-10-103"></script>
+<script src="insp-screen.js?v=2026-12-10-103"></script>
+<script src="insp-catalog.js?v=2026-12-10-103"></script>
+<script src="insp-editor.js?v=2026-12-10-103"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-103"></script>
 <script src="qms-sync.js"></script>
 </body></html>
