@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-110">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-111">
 </head>
 
 <body>
@@ -4176,8 +4176,14 @@ function recEdit(q) {
   };
   if (!r.id) { r.id = uid('rc'); }
   attPaint();
-  /* PR-F009: معاملات الخط + تقييم الحدود */
+  /* PR-F009: معاملات الخط + تقييم الحدود (أعمدة النموذج: 1=المعامل 2=القيمة 3=أدنى 4=أعلى 5=المطابقة 6=التصحيح) */
   if (f.code === 'PR-F009') {
+    const setSel = function (sel, val) {
+      if (!sel || val == null || val === '') return;
+      const has = Array.prototype.some.call(sel.options, function (o) { return o.value === val; });
+      if (!has) { const o = document.createElement('option'); o.value = val; o.textContent = val; sel.appendChild(o); }
+      sel.value = val; sel.dispatchEvent(new Event('change', { bubbles: true }));
+    };
     const tbl = app.querySelector('table.frm2');
     if (tbl) {
       const bar = document.createElement('div');
@@ -4191,6 +4197,10 @@ function recEdit(q) {
         const msg = bar.querySelector('#prMsg');
         if (!list.length) { msg.textContent = 'مفيش معاملات مسجلة للخط ' + (lv || '') + ' — سجلها من «سجل المعاملات» الأول.'; return; }
         const tb = app.querySelector('table.frm2 tbody');
+        Array.prototype.slice.call(tb.children).forEach(function (tr0) {
+          const vs = Array.prototype.map.call(tr0.querySelectorAll('[data-c]'), function (i) { return String(i.value || '').trim(); });
+          if (!vs.some(function (v) { return v; })) tr0.remove();
+        });
         list.forEach(function (p) {
           const ri = tb.children.length;
           const tr = document.createElement('tr');
@@ -4199,11 +4209,13 @@ function recEdit(q) {
             cols.map(function (c, ci) { return '<td>' + cell({}, c, ri, ci) + '</td>'; }).join('');
           tb.appendChild(tr);
           const ins = tr.querySelectorAll('[data-c]');
-          const setC = function (ci, val) { if (ins[ci]) { ins[ci].value = val; ins[ci].dispatchEvent(new Event('input', { bubbles: true })); } };
-          setC(0, p.name + (p.unit ? (' (' + p.unit + ')') : ''));
-          setC(2, p.min || '');
-          setC(3, p.max || '');
-          if (!paramHasLimit(p)) { setC(4, 'مفيش حد معتمد'); tr.style.background = '#fff7e6'; }
+          setSel(ins[1], p.name + (p.unit ? (' (' + p.unit + ')') : ''));
+          if (ins[3]) { ins[3].value = p.min || ''; ins[3].dispatchEvent(new Event('input', { bubbles: true })); }
+          if (ins[4]) { ins[4].value = p.max || ''; ins[4].dispatchEvent(new Event('input', { bubbles: true })); }
+          if (!paramHasLimit(p)) {
+            if (ins[6]) { ins[6].value = 'مفيش حد معتمد'; ins[6].dispatchEvent(new Event('input', { bubbles: true })); }
+            tr.style.background = '#fff7e6';
+          }
         });
         msg.textContent = 'اتعبّت ' + list.length + ' معامل للخط ' + (lv || '(كل الخطوط)') + '.';
       };
@@ -4211,7 +4223,7 @@ function recEdit(q) {
     const tb2 = app.querySelector('table.frm2 tbody');
     if (tb2) tb2.addEventListener('input', function (ev) {
       const inp = ev.target;
-      if (!inp || inp.getAttribute('data-c') !== '1') return;
+      if (!inp || inp.getAttribute('data-c') !== '2') return;
       const tr = inp.closest('tr');
       if (!tr || !tr.getAttribute('data-param')) return;
       const pid = tr.getAttribute('data-param');
@@ -4219,9 +4231,18 @@ function recEdit(q) {
       if (!p) return;
       const ev2 = paramEval(p, inp.value);
       const ins = tr.querySelectorAll('[data-c]');
-      if (ins[4] && ev2.txt) { ins[4].value = ev2.txt; ins[4].dispatchEvent(new Event('input', { bubbles: true })); }
-      if (ins[5] && ev2.dev) { ins[5].value = ev2.dev; ins[5].dispatchEvent(new Event('input', { bubbles: true })); }
-      tr.style.background = ev2.state === 'out' ? '#fdecec' : (ev2.state === 'noadopt' ? '#fff7e6' : '');
+      if (ev2.state === 'out') {
+        setSel(ins[5], 'غير مطابق');
+        if (ins[6]) { ins[6].value = ev2.dev; ins[6].dispatchEvent(new Event('input', { bubbles: true })); }
+        tr.style.background = '#fdecec';
+      } else if (ev2.state === 'ok') {
+        setSel(ins[5], 'مطابق');
+        if (ins[6] && /^(مفيش حد معتمد|[\+\-0-9])/.test(String(ins[6].value || ''))) { ins[6].value = ''; ins[6].dispatchEvent(new Event('input', { bubbles: true })); }
+        tr.style.background = '';
+      } else if (ev2.state === 'noadopt') {
+        if (ins[6]) { ins[6].value = 'مفيش حد معتمد'; ins[6].dispatchEvent(new Event('input', { bubbles: true })); }
+        tr.style.background = '#fff7e6';
+      }
     });
   }
   /* السجل المقفول للقراءة فقط */
@@ -6206,7 +6227,7 @@ function printDocRegister(docId) {
   const _swOK = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if (_swOK && 'serviceWorker' in navigator) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js').catch(function () {});
+      navigator.serviceWorker.register('sw.js?v=' + (window.QMS_BUILD || 'dev')).catch(function () {});
     });
   }
   setInterval(function () {
@@ -9099,7 +9120,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-110';
+window.QMS_BUILD = '2026-12-10-111';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -11902,11 +11923,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-110"></script>
-<script src="insp-print.js?v=2026-12-10-110"></script>
-<script src="insp-screen.js?v=2026-12-10-110"></script>
-<script src="insp-catalog.js?v=2026-12-10-110"></script>
-<script src="insp-editor.js?v=2026-12-10-110"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-110"></script>
+<script src="insp-engine.js?v=2026-12-10-111"></script>
+<script src="insp-print.js?v=2026-12-10-111"></script>
+<script src="insp-screen.js?v=2026-12-10-111"></script>
+<script src="insp-catalog.js?v=2026-12-10-111"></script>
+<script src="insp-editor.js?v=2026-12-10-111"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-111"></script>
 <script src="qms-sync.js"></script>
 </body></html>

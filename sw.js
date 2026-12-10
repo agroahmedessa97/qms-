@@ -1,7 +1,11 @@
 /* منظومة إدارة الجودة — العمل دون اتصال
    الملف ده مابيعتمدش على أي مسار ثابت: بياخد مساره من self.registration.scope،
    فبيشتغل من أي مجلد وعلى أي هوست. */
-const CACHE = 'qms-2026-12-10-110';
+/* اسم الكاش مش مكتوب بإيد: بيتاخد من رقم البناء اللي في رابط العامل نفسه (sw.js?v=...).
+   الاحتياطي تحت بيتحدّث بسكربت البناء، والبناء بيفشل لو رجع اسم كاش مكتوب بإيد. */
+const FALLBACK = '2026-12-10-111';
+const V = (function () { try { return new URL(self.location.href).searchParams.get('v') || ''; } catch (e) { return ''; } })();
+const CACHE = 'qms-' + (V || FALLBACK);
 const BASE = new URL('./', self.registration.scope).href;
 
 self.addEventListener('install', (e) => {
