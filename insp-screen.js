@@ -63,7 +63,7 @@
       var rule = (checklist.scoring && checklist.scoring.cats && checklist.scoring.cats[c.cls]) || { min: 80, maxViol: 0 };
       return '<tr>' +
         '<td data-l="الفئة"><span class="insp-cls ' + c.cls + '">' + c.cls + '</span> ' + esc(c.label) + '</td>' +
-        '<td data-l="المحتسب">' + c.scored + ' <span class="insp-rule">(' + c.items + ' بند)</span></td>' +
+        '<td data-l="المحتسب">' + c.scored + ' <span class="insp-rule">من ' + c.items + ' بند</span></td>' +
         '<td data-l="الاستيفاء"><div style="display:flex;align-items:center;gap:8px"><span>' + pctTxt(c.pct) + '</span>' +
           '<span class="insp-bar"><i class="' + (c.pass ? 'pass' : 'fail') + '" style="width:' + (c.pct || 0) + '%"></i></span></div></td>' +
         '<td data-l="مخالفات">' + c.viol + '</td>' +
@@ -86,12 +86,12 @@
     var rows = run.byOwner.map(function (o) {
       return '<tr><td data-l="المسؤول">' + esc(roleName(ctx, o.key)) + '</td>' +
         '<td data-l="الجاهزية">' + (o.pct === null ? '—' : pctTxt(o.pct)) + '</td>' +
-        '<td data-l="مغطى / محتسب">' + o.covered + ' / ' + o.scored + '</td>' +
+        '<td data-l="جاهز من إجمالي">' + o.covered + ' من ' + o.scored + '</td>' +
         '<td data-l="ناقص">' + o.gaps + '</td>' +
         '<td data-l="إثبات يدوي" class="insp-rule">' + o.unverifiable + '</td></tr>';
     }).join('');
     return '<div class="insp-card"><h3>الجاهزية حسب المسؤول</h3>' +
-      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>المسؤول</th><th>الجاهزية</th><th>مغطى/محتسب</th><th>ناقص</th><th>إثبات يدوي</th></tr></thead><tbody>' +
+      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>المسؤول</th><th>الجاهزية</th><th>جاهز من إجمالي</th><th>ناقص</th><th>إثبات يدوي</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="5" class="insp-empty">مفيش بيانات</td></tr>') + '</tbody></table></div></div>';
   }
 
@@ -101,10 +101,10 @@
     var rows = run.bySection.map(function (s) {
       return '<tr><td data-l="القسم">' + esc(title[s.key] || s.key) + '</td>' +
         '<td data-l="الجاهزية">' + (s.pct === null ? '—' : pctTxt(s.pct)) + '</td>' +
-        '<td data-l="مغطى / محتسب">' + s.covered + ' / ' + s.scored + '</td><td data-l="ناقص">' + s.gaps + '</td></tr>';
+        '<td data-l="جاهز من إجمالي">' + s.covered + ' من ' + s.scored + '</td><td data-l="ناقص">' + s.gaps + '</td></tr>';
     }).join('');
     return '<div class="insp-card"><h3>الجاهزية حسب قسم القائمة</h3>' +
-      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>القسم</th><th>الجاهزية</th><th>مغطى/محتسب</th><th>ناقص</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>القسم</th><th>الجاهزية</th><th>جاهز من إجمالي</th><th>ناقص</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
   }
 
   function gapHTML(it, ctx, run) {

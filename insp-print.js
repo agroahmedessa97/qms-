@@ -75,7 +75,7 @@
       '<span>القائمة: ' + esc(cl.code || '') + ' إصدار ' + esc(cl.edition || '01') + '</span>' +
       '<span>تاريخ الطباعة: ' + esc(new Date(run.at).toLocaleDateString('ar-EG')) + '</span></div>' +
       '<div class="kpi"><div><b>' + pct(run.overall.pct) + '</b>الجاهزية</div>' +
-      '<div><b>' + run.totals.covered + '/' + run.totals.scored + '</b>بند مغطى</div>' +
+      '<div><b>' + run.totals.covered + ' من ' + run.totals.scored + '</b>بند مغطى</div>' +
       '<div><b>' + run.gaps.length + '</b>بند ناقص</div>' +
       '<div><b>' + run.totals.unverifiable + '</b>إثبات يدوي</div>' +
       '<div><b>' + (run.overall.verdict === 'pass' ? 'مطابق' : run.overall.verdict === 'fail' ? 'غير مطابق' : 'غير مكتمل') + '</b>الحكم</div></div>' +
