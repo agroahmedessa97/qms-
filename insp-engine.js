@@ -105,7 +105,10 @@
       formFreq: (data && data.formFreq) || {},
       formTitles: (data && data.formTitles) || {},
       docTitles: (data && data.docTitles) || {},
-      itemNotes: (data && data.itemNotes) || {}
+      itemNotes: (data && data.itemNotes) || {},
+      /* مخازن على الجهاز بس: السجل موجود بس السيرفر ما بيشوفهوش، فالبند
+         ما ينفعش يتأكد. بيتبلغ عنه بسبب مكتوب ويفضل في المقام. */
+      localOnly: (data && data.localOnly) || {}
     };
   }
 
@@ -121,6 +124,16 @@
       ids: [],
       why: ''
     };
+
+    /* الإثبات اللي مصدره مخزن مش متزامن: البند لسه ما ينفعش يتأكد، وده مش
+       ذنب المنشأة — فبيتحسب «مستني» وبينزل الرقم وما بيتحولش لمخالفة. */
+    if (binding.kind !== 'manual' && binding.code && data.localOnly[binding.code]) {
+      out.state = STATE.UNVERIFIABLE;
+      out.waiting = true;
+      out.localOnly = true;
+      out.why = data.localOnly[binding.code];
+      return out;
+    }
 
     if (binding.kind === 'manual') {
       var m = data.manual[manualKey(checklist.id, item.no)];
@@ -301,7 +314,11 @@
       res.bindings.some(function (b) { return b.waiting; });
     res.missingWhat = res.bindings.filter(function (b) { return b.state !== STATE.COVERED; })
       .map(function (b) { return b.desc + (b.why ? ' — ' + b.why : ''); });
-    if (!res.close && res.state !== STATE.COVERED) {
+    /* البند المستني بسبب مخزن مش متزامن: مفيش شغل على المنشأة، فسطر الإغلاق
+       بيقول كده بدل ما يطلب منها إثبات هي أصلاً عندها. */
+    var lo = res.bindings.filter(function (b) { return b.localOnly; })[0];
+    if (lo) res.close = 'مش محتاج منك حاجة — السبب في التطبيق مش في السجل';
+    else if (!res.close && res.state !== STATE.COVERED) {
       res.close = defaultClose(res);
     }
     return res;

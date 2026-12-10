@@ -23,6 +23,16 @@
   }
   function stLabel(s) { return (E.STATE_LABEL || {})[s] || s; }
   function clsLabel(c) { return (E.CLS_LABEL || {})[c] || c; }
+  /* البند اللي إثباته في مخزن على الجهاز بس: حالته «مش قابل للتحقق»، بس
+     السبب مش إن مفيش طريق تحقق — السبب إن السيرفر لسه ما بيشوفهوش. عشان
+     ما يتلخبطش مع البند اللي مفيش له طريق أصلاً، لافتته بتقول «مستني مزامنة». */
+  function isLocalOnly(it) {
+    return (it.bindings || []).some(function (b) { return b.localOnly; });
+  }
+  function itemLabel(it) {
+    return (isLocalOnly(it) && it.state === 'unverifiable') ? 'مستني مزامنة' : stLabel(it.state);
+  }
+  function bindLabel(b) { return (b && b.localOnly) ? 'مستني مزامنة' : stLabel(b && b.state); }
 
   function checklistOptions(catalog) {
     return (catalog.checklists || []).filter(function (c) { return c.active !== false; });
@@ -85,6 +95,7 @@
         ((t.unverifiableOnly || 0) ? '<p class="insp-sub insp-why" style="margin:8px 2px 0">' +
           '<b>' + t.unverifiableOnly + ' بند مش قابل للتحقق</b> — مفيش له سجل ولا طريق إثبات في النظام، فمش داخل في المقام.</p>' : '') +
         manualLine(run) +
+        localOnlyLine(run) +
       '</div>';
   }
 
@@ -105,6 +116,23 @@
     return '<p class="insp-sub insp-why" style="margin:8px 2px 0;border-right:3px solid #f0b429;padding-right:8px">' +
       '<b>' + open.length + ' من ' + t.items + ' بند مش بيتقفلوا غير بإثبات يدوي</b> — ' +
       'الرقم مش بيعتبرهم مكمّلين لحد ما الإثبات يترفع: ' + esc(names) + '</p>';
+  }
+
+  /* بند إثباته في مخزن على الجهاز بس: ما ينفعش يتأكد، والسبب في التطبيق مش
+     في السجل. بيتقال في سطر واحد جنب الرقم، ومش بيتشال من المقام. */
+  function localOnlyLine(run) {
+    var items = (run.items || []).filter(function (it) {
+      return (it.bindings || []).some(function (b) { return b.localOnly; }) &&
+        it.state !== 'covered' && it.state !== 'na';
+    });
+    if (!items.length) return '';
+    var why = '';
+    items[0].bindings.forEach(function (b) { if (!why && b.localOnly) why = b.why; });
+    var names = items.map(function (it) { return it.no + ' — ' + it.text; }).join(' · ');
+    var head = items.length === 1 ? 'بند واحد مستني مزامنة' : countTxt(items.length) + ' بنود مستنية مزامنة';
+    return '<p class="insp-sub insp-why" style="margin:8px 2px 0;border-right:3px solid #6b7f9e;padding-right:8px">' +
+      '<b>' + head + '</b> — ' + esc(why) +
+      '. محسوب في المقام، ومش محتاج منك حاجة. البند: ' + esc(names) + '</p>';
   }
 
   function classesHTML(run, checklist) {
@@ -244,7 +272,7 @@
         '<div class="insp-close">إزاي يتقفل: ' + esc(it.close || '') + '</div>' +
       '</div>' +
       '<div style="text-align:left"><span class="insp-owner">' + esc(roleName(ctx, owner)) + '</span>' +
-        '<div style="margin-top:8px"><span class="insp-st ' + it.state + '">' + esc(stLabel(it.state)) + '</span></div>' +
+        '<div style="margin-top:8px"><span class="insp-st ' + it.state + '">' + esc(itemLabel(it)) + '</span></div>' +
         (ctx.canEdit ? '<div style="margin-top:8px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
           '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
         repairCell(it, ctx) +
@@ -272,7 +300,7 @@
           '<span class="insp-no" style="color:#98a2b3">' + esc(it.docNo || it.no) + '</span></div>' +
           '<div><div class="insp-b">' + esc(it.text) + '</div>' +
           '<div class="insp-ev">' + it.bindings.map(function (b) {
-            return esc(b.desc) + ' → <b>' + esc(stLabel(b.state)) + '</b>' + (b.why ? ' (' + esc(b.why) + ')' : '') +
+            return esc(b.desc) + ' → <b>' + esc(bindLabel(b)) + '</b>' + (b.why ? ' (' + esc(b.why) + ')' : '') +
               (b.pendingLocal ? ' <span style="color:#b54708">· الإثبات على الجهاز ده ولسه ما اترفعش للسجل العام</span>' : '');
           }).join('<br>') + '</div>' +
           (ctx.canEdit ? '<div style="margin-top:6px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +

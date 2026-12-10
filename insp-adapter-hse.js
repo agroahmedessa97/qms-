@@ -25,7 +25,9 @@
     /* بطاقة المعدة: name/code/last/next/place/by — تاريخ الفحص الأخير اسمه last */
     'log/eq':      { code: 'HSE-EQ',      label: 'بطاقات المعدات',          date: ['last', 'date', 'at'], due: ['nx', 'next'], title: ['name', 'eqName', 'title'] },
     /* سجلات الفحص نفسها: eqId/eqName/date/by/items/photos — دي اللي بتعدّ إثبات */
-    'log/eqinsp':  { code: 'HSE-EQINSP',  label: 'فحوصات المعدات',          date: ['date', 'at'], title: ['eqName', 'name'] },
+    'log/eqinsp':  { code: 'HSE-EQINSP',  label: 'فحوصات المعدات',          date: ['date', 'at'], title: ['eqName', 'name'],
+                     localOnly: true,
+                     why: 'مخزن log/eqinsp مش في خريطة مزامنة التطبيق، فالفحوصات اللي على الجهاز السيرفر ما بيشوفهاش' },
     'log/ca':      { code: 'HSE-CA',      label: 'الإجراءات التصحيحية',     date: ['date', 'at'], status: ['status', 'state'] },
     'log/nm':      { code: 'HSE-NM',      label: 'عدم المطابقة',            date: ['date', 'at'], status: ['status', 'state'] },
     'log/round':   { code: 'HSE-ROUND',   label: 'جولات التفتيش',           date: ['date', 'at'] },
@@ -422,6 +424,22 @@
 
   /* بيانات المحرك: سجلات بس. مفيش إثبات يدوي هنا — الإثبات مكانه تطبيق الجودة،
      والمحوّل ده بيقرا ومش بيكتب. */
+  /* المخازن اللي على الجهاز بس: بنشوف خريطة مزامنة التطبيق نفسها وقت القراءة.
+     لو المخزن اتضاف لها، العلامة تتشال لوحدها من غير كود جديد. */
+  function localOnlyMap() {
+    var out = {};
+    var map = null;
+    try { if (typeof SY_MAP !== 'undefined' && SY_MAP) map = SY_MAP; } catch (e) {}
+    if (!map) { try { map = root.SY_MAP || null; } catch (e) { map = null; } }
+    Object.keys(FIELDS).forEach(function (st) {
+      var f = FIELDS[st];
+      if (!f.localOnly) return;
+      if (map && map[st]) return;         /* بقى متزامن — مفيش علامة */
+      out[f.code] = f.why || 'المخزن ده على الجهاز بس، والسيرفر ما بيشوفهوش';
+    });
+    return out;
+  }
+
   function data(opts) {
     opts = opts || {};
     norm.strict = opts.strict || [];        /* افتراضي: مفيش شد على أي نوع */
@@ -444,7 +462,8 @@
       formFreq: opts.formFreq || {},
       formTitles: titles,
       docTitles: {},
-      itemNotes: {}
+      itemNotes: {},
+      localOnly: localOnlyMap()
     };
   }
 
