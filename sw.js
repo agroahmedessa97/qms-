@@ -1,13 +1,13 @@
 /* منظومة إدارة الجودة — العمل دون اتصال
    الملف ده مابيعتمدش على أي مسار ثابت: بياخد مساره من self.registration.scope،
    فبيشتغل من أي مجلد وعلى أي هوست. */
-const CACHE = 'qms-2026-12-10-96';
+const CACHE = 'qms-2026-12-10-97';
 const BASE = new URL('./', self.registration.scope).href;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => Promise.all([BASE, BASE + 'index.html', BASE + 'manifest.json', BASE + 'qms-sync.js']
+      .then((c) => Promise.all([BASE, BASE + 'index.html', BASE + 'manifest.json', BASE + 'qms-sync.js', BASE + 'icon-192.png', BASE + 'icon-512.png', BASE + 'icon-512-maskable.png']
           .map((u) => c.add(u).catch(() => null))))
       .then(() => self.skipWaiting())
   );

@@ -1684,7 +1684,7 @@ function qvLoad(which) {
     if (QV_LOADED[f]) return QV_LOADED[f];
     QV_LOADED[f] = new Promise(function (res, rej) {
       const s = document.createElement('script');
-      s.src = f;
+      s.src = qmsV(f);
       s.async = true;
       s.onload = function () { res(true); };
       s.onerror = function () { delete QV_LOADED[f]; rej(new Error('مش قادر أحمّل ' + f)); };
@@ -8651,6 +8651,8 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
+window.QMS_BUILD = '2026-12-10-97';
+function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
   if (window[spec[1]]) {
@@ -8660,7 +8662,7 @@ function impLib(which) {
   if (IMP_LIB_P[which]) return IMP_LIB_P[which];
   IMP_LIB_P[which] = new Promise(function (res, rej) {
     const s = document.createElement('script');
-    s.src = spec[0]; s.async = true;
+    s.src = qmsV(spec[0]); s.async = true;
     s.onload = function () {
       if (which === 'pdfjs') { try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'qms-vendor-pdfworker.js'; } catch (e) {} }
       res(true);
@@ -9018,7 +9020,7 @@ async function lgClassify(text, name) {
       });
       const j = await r.json();
       if (j && j.ok) {
-        return { kind: j.kind, dept: j.dept, confidence: j.confidence, title: j.title, purpose: j.purpose, fields: j.fields || [], cols: j.cols || [], by: 'model', model: j.model, needs: j.needs_review || [] };
+        return { kind: j.kind, dept: j.dept, confidence: j.confidence, title: j.title, purpose: j.purpose, fields: j.fields || [], cols: j.cols || [], by: 'model', model: j.model, needs: j.needs_review || [], cands: j.dept_candidates || [] };
       }
     } catch (e) {}
   }
@@ -9070,13 +9072,14 @@ async function lgAddFiles(files) {
         const cls = await lgClassify(text, f.name);
         const dept = cls.dept || (rows.length ? '' : '');
         const code = await lgNextCode(dept || 'GEN');
+        const cands = cls.cands || [];
         await sbFetch('/rest/v1/qms_import_items?id=eq.' + row.id, {
           method: 'PATCH',
           body: {
             storage_path: path, sha: 'n' + text.length + '-' + (text.slice(0, 40).length),
             detected_kind: cls.kind, detected_dept: dept, detected_by: cls.by, detected_model: cls.model || null,
             confidence: cls.confidence == null ? null : cls.confidence, code: code, status: 'review',
-            payload: { text: text.slice(0, 20000), rows: rows, title: cls.title || '', purpose: cls.purpose || '', needs: cls.needs || [] }
+            payload: { text: text.slice(0, 20000), rows: rows, title: cls.title || '', purpose: cls.purpose || '', needs: cls.needs || [], cands: cands, conf: (cls.confidence == null ? null : cls.confidence) }
           }
         });
       } catch (e) {
@@ -9139,6 +9142,7 @@ function lgPanel() {
     '<label class="fl">النوع</label><select id="lgKind">' + LG_KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (it.detected_kind === k[0] ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select>' +
     '<label class="fl">القسم</label><select id="lgDept"><option value="">—</option>' + lgDepts().map(function (d) { return '<option value="' + esc(d.code) + '"' + (it.detected_dept === d.code ? ' selected' : '') + '>' + esc(d.code + ' — ' + d.name) + '</option>'; }).join('') + '</select>' +
     '<label class="fl">الكود</label><input id="lgCode" value="' + esc(it.code || '') + '" style="width:130px" />' +
+    '<div id="lgDeptHint" style="margin-top:6px"></div>' +
     '</div>' +
     '<div class="bar" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
     '<input id="lgOwner" placeholder="مين المسؤول" value="' + esc(ans.owner || '') + '" />' +
@@ -9152,6 +9156,41 @@ function lgPanel() {
     '<span id="lgPmsg" class="mut" style="font-size:12px"></span></div></div>';
 
   const pm = function (t) { const el = $('lgPmsg'); if (el) el.textContent = t || ''; };
+  (function () {
+    const el = $('lgDeptHint');
+    if (!el) return;
+    const pl = it.payload || {};
+    const conf = (typeof pl.conf === 'number') ? pl.conf : (typeof it.confidence === 'number' ? it.confidence : null);
+    const needs = pl.needs || [];
+    const cands = pl.cands || [];
+    const low = (conf !== null && conf < 0.7) || needs.length > 0 || !it.detected_dept;
+    let h = '';
+    if (conf !== null) h += '<span class="pill">ثقة التصنيف ' + Math.round(conf * 100) + '%</span> ';
+    h += '<span class="mut" style="font-size:11px">' + (it.detected_by === 'model' ? 'ترشيح الموديل' : 'ترشيح بالقواعد') + '</span>';
+    if (low) {
+      h += '<div class="warn" style="margin-top:6px;font-size:12px">' + (it.detected_dept ? 'الموديل مش متأكد من القسم' : 'الموديل معرفش يحدد القسم') + ' — اختار القسم الصح من دول، والكود هيتحسب على اختيارك.</div>';
+      if (cands.length) {
+        h += '<div class="bar" style="margin-top:6px;gap:6px;flex-wrap:wrap">' + cands.map(function (c) {
+          const on = String(it.detected_dept || '') === String(c.dept || '');
+          return '<button class="btn s" data-lgdept="' + esc(c.dept) + '"' + (on ? ' style="outline:2px solid var(--brand-700)"' : '') + '>' +
+            '<bdi dir="ltr">' + esc(c.dept) + '</bdi>' + (c.why ? ' — ' + esc(c.why) : '') + '</button>';
+        }).join('') + '</div>';
+      }
+      if (needs.length) h += '<div class="mut" style="font-size:11px;margin-top:4px">' + needs.map(function (n) { return esc(n); }).join(' · ') + '</div>';
+    }
+    el.innerHTML = h;
+    Array.prototype.forEach.call(el.querySelectorAll('[data-lgdept]'), function (b) {
+      b.onclick = function () {
+        const v = b.getAttribute('data-lgdept');
+        const sel = $('lgDept');
+        if (sel) sel.value = v;
+        lgNextCode(v).then(function (c) { const ci = $('lgCode'); if (ci) ci.value = c; });
+        Array.prototype.forEach.call(el.querySelectorAll('[data-lgdept]'), function (x) { x.style.outline = ''; });
+        b.style.outline = '2px solid var(--brand-700)';
+        pm('اتغير القسم لـ ' + v + ' — الكود اتحسب عليه. راجع وبعدين احفظ.');
+      };
+    });
+  })();
   $('lgReparse').onclick = function () {
     const txt = $('lgRaw').value || '';
     it.payload = Object.assign({}, it.payload || {}, { text: txt, rows: impTextToRows(txt) });
