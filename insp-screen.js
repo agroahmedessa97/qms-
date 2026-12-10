@@ -188,7 +188,7 @@
     var badge = (e && e.covers && e.covers.length > 1)
       ? '<span class="insp-docbadge">مستند مشترك بيغطي ' + e.covers.length + ' بند</span>' : '';
     if (f && f.path) return '<div style="margin-top:6px">' + fileBtn(f) + badge + '</div>';
-    if (evErrOf(ctx, id, no)) return '<div class="insp-sub" style="margin-top:6px;color:#b42318">المرفق ما اترفعش. افتح البند وارفع الصورة تاني.</div>';
+    if (evErrOf(ctx, id, no)) return '<div class="insp-sub" style="margin-top:6px;color:#b42318">المرفق ما اترفعش — البند لسه مفتوح ومش محتسب. ارفع الصورة تاني.</div>';
     return '';
   }
 

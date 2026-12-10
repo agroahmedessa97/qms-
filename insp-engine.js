@@ -119,6 +119,13 @@
     if (binding.kind === 'manual') {
       var m = data.manual[manualKey(checklist.id, item.no)];
       out.pendingLocal = !!(m && m.pending);
+      /* مرفق فشل رفعه = مفيش إثبات. البند ما بيتأكدش وما بيدخلش في النسبة،
+         حتى لو الصف على الجهاز بيقول verified — الحقيقة إن الورقة مش موجودة. */
+      if (m && m.fileFailed) {
+        out.state = STATE.UNVERIFIABLE;
+        out.why = 'المرفق ما اترفعش — البند لسه مفتوح ومش محتسب';
+        return out;
+      }
       if (m && (m.verified || m.state === 'covered')) {
         out.state = STATE.COVERED;
         out.why = 'إثبات يدوي موثّق' + (m.by ? ' — ' + m.by : '');

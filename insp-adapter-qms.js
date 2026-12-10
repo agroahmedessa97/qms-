@@ -315,7 +315,13 @@
     return Promise.resolve(up).then(function (meta) {
       if (p.file) {
         if (meta && meta.path) row.file = meta;
-        else row.fileError = true;
+        else {
+          /* الرفع فشل: الإثبات ما بيتأكدش. من غير مرفق البند بيفضل كلام،
+             والنسبة ما بتتحركش — القاعدة في المحرك كمان، مش في الشاشة بس. */
+          row.verified = false;
+          row.fileFailed = true;
+          row.fileError = true;
+        }
       }
       var m = manualMap();
       m[k] = row;
@@ -347,7 +353,7 @@
           docNo: p.docNo || '', at: at, docId: docId, covers: nos, pending: true
         };
         if (meta && meta.path) row.file = meta;
-        else if (p.file) row.fileError = true;
+        else if (p.file) { row.verified = false; row.fileFailed = true; row.fileError = true; }
         all[k] = row;
         rows.push({ k: k, row: row });
       });
