@@ -1963,6 +1963,131 @@ function routeFor(rec) {
   if (f.route && f.route.dept) return { dept: f.route.dept, role: f.route.role || '', why: 'مسار النموذج' };
   return { dept: f.dept || rec.dept || '', role: '', why: 'إدارة النموذج' };
 }
+
+/* ====== محرك السلسلة الموحّد: خطوات مرتّبة، كل خطوة إدارة + دور ====== */
+function chainSteps(rec) {
+  if (!rec) return null;
+  const f = formById(rec.form_id) || {};
+  if (Array.isArray(f.steps) && f.steps.length) {
+    return f.steps.map(function (s, i) { return { i: i, dept: s.dept || '', role: s.role || '', label: (s.label || ('خطوة ' + (i + 1))) }; });
+  }
+  return null;
+}
+function chainState(rec) {
+  const steps = chainSteps(rec);
+  if (!steps) return null;
+  const ch = Array.isArray(rec.chain) ? rec.chain.slice() : [];
+  steps.forEach(function (s, i) {
+    if (!ch[i]) ch[i] = { i: i, dept: s.dept, role: s.role, label: s.label, state: 'waiting', by: '', at: '', note: '', sig: null };
+  });
+  return ch;
+}
+function chainCurIdx(rec) {
+  if (!rec) return -1;
+  const ch = chainState(rec);
+  if (!ch) return -1;
+  for (let i = 0; i < ch.length; i++) if (ch[i].state === 'pending') return i;
+  return -1;
+}
+function chainStart(rec) {
+  const ch = chainState(rec);
+  if (!ch || !ch.length) return null;
+  ch[0].state = 'pending'; ch[0].at = '';
+  rec.chain = ch; rec.chain_done = false;
+  rec.assigned_dept = ch[0].dept; rec.assigned_role = ch[0].role || '';
+  rec.assigned_at = new Date().toISOString();
+  rec.route_why = 'سلسلة: ' + ch.map(function (s) { return s.label + ' (' + deptName(s.dept) + ')'; }).join(' ← ');
+  return ch[0];
+}
+function chainMine(rec) {
+  if (!rec) return false;
+  const i = chainCurIdx(rec);
+  if (i < 0) return false;
+  const st = chainState(rec)[i];
+  const me = ((sbSession() || {}).email || '').toLowerCase();
+  const mine = __memA.filter(function (m) { return m.email === me; })[0] || null;
+  if (!mine) return false;
+  if (mine.dept !== st.dept) return false;
+  if (st.role && mine.role !== st.role && !isDeptMgr(mine)) return false;
+  return true;
+}
+async function chainAct(id, action, note) {
+  const r = recById(id);
+  if (!r) return;
+  const ch = chainState(r);
+  if (!ch) return;
+  const i = chainCurIdx(r);
+  if (i < 0) { toast('مفيش خطوة مفتوحة على السجل ده.', 'err'); return; }
+  try { await qmsMembers(); } catch (e) {}
+  if (!chainMine(r)) { toast('الخطوة دي على إدارة ' + deptName(ch[i].dept) + '.', 'err'); return; }
+  const me = ((sbSession() || {}).email || '').toLowerCase();
+  const mine = __memA.filter(function (m) { return m.email === me; })[0] || {};
+  const sig = { name: (mine.name || mine.email || ''), email: mine.email || '', role: mine.role || '', dept: mine.dept || '', at: new Date().toISOString(), code: (mine.sig_code || '') };
+  const st = ch[i];
+  st.by = sig.name; st.at = sig.at; st.note = note || ''; st.sig = sig;
+  if (action === 'approve') {
+    st.state = 'done';
+    const nx = ch[i + 1];
+    if (nx) {
+      nx.state = 'pending'; nx.at = ''; nx.by = '';
+      r.assigned_dept = nx.dept; r.assigned_role = nx.role || ''; r.assigned_at = new Date().toISOString();
+      notifyDept(nx.dept, r, 'target');
+    } else {
+      r.chain_done = true;
+      const own = (formById(r.form_id) || {}).dept || r.dept || '';
+      r.assigned_dept = own; r.assigned_role = ''; r.assigned_at = new Date().toISOString();
+      notifyDept(own, r, 'target');
+    }
+  } else {
+    st.state = 'rejected';
+    const pv = ch[i - 1];
+    if (pv) {
+      pv.state = 'pending'; pv.by = ''; pv.at = '';
+      r.assigned_dept = pv.dept; r.assigned_role = pv.role || ''; r.assigned_at = new Date().toISOString();
+      notifyDept(pv.dept, r, 'target');
+    }
+  }
+  r.chain = ch;
+  upsert(ST.recs, r); syEnqueue(); schedulePush();
+  try { qmsLog(r.id, action === 'approve' ? 'chain-approve' : 'chain-reject', { step: i, label: st.label, note: note || '' }); } catch (e) {}
+  toast(action === 'approve' ? ('اتعتمدت خطوة: ' + st.label) : ('اترجع للخطوة السابقة بسبب: ' + (note || '—')), 'ok');
+  go('queue');
+}
+function chainCard(r) {
+  if (!r) return '';
+  const ch = chainState(r);
+  if (!ch) return '';
+  return '<div class="card"><b>مسار السلسلة</b>' +
+    ch.map(function (s, k) {
+      const col = s.state === 'done' ? 'var(--good)' : (s.state === 'rejected' ? 'var(--bad)' : (s.state === 'pending' ? 'var(--brand-600)' : 'var(--n-500)'));
+      const t = s.state === 'done' ? 'تم' : (s.state === 'rejected' ? 'مرفوض' : (s.state === 'pending' ? 'مستني' : 'لسه'));
+      return '<div class="rowitem" style="align-items:flex-start"><div class="grow"><b>' + (k + 1) + '. ' + esc(s.label) + '</b>' +
+        '<div class="sub">' + esc(deptName(s.dept)) + (s.role ? (' • ' + esc(s.role)) : '') + '</div>' +
+        (s.by ? ('<div class="sub">' + esc(t) + ' — ' + esc(s.by) + ' — ' + esc(String(s.at || '').slice(0, 16).replace('T', ' ')) + (s.note ? (' • ' + esc(s.note)) : '') + '</div>') : '') +
+        '</div><span class="pill" style="border-color:' + col + ';color:' + col + '">' + esc(t) + '</span></div>';
+    }).join('') +
+    (r.chain_done ? '<div class="sub" style="color:var(--good)">السلسلة خلصت ورجعت لإدارة ' + esc(deptName(r.assigned_dept)) + '.</div>' : '') +
+    '</div>';
+}
+function chainAsk(id, action) {
+  const r = recById(id);
+  if (!r) return;
+  const ch = chainState(r), i = chainCurIdx(r);
+  if (i < 0) return;
+  qmsDialog({
+    title: action === 'approve' ? ('اعتماد خطوة: ' + ch[i].label) : ('رفض خطوة: ' + ch[i].label),
+    bodyHtml: action === 'approve'
+      ? ('السجل <b>' + esc(recLabel(r)) + '</b> هيتحوّل للخطوة اللي بعدها، واسمك ووقتك بيتسجلوا على الخطوة.')
+      : ('السجل هيرجع للخطوة اللي قبلها بسبب مكتوب.'),
+    ok: action === 'approve' ? 'اعتمد' : 'ارجّع', danger: action !== 'approve',
+    fields: [{ k: 'note', label: action === 'approve' ? 'ملاحظة (اختياري)' : 'سبب الرفض (إلزامي)', type: 'text', value: '' }],
+    onOk: function (v) {
+      const note = String(v.note || '').trim();
+      if (action !== 'approve' && !note) { toast('الرفض محتاج سبب مكتوب.', 'err'); return; }
+      chainAct(id, action, note);
+    }
+  });
+}
 function isDeptMgr(m) { return !!m && ['qm', 'qgm', 'qa_mgr'].indexOf(m.role) >= 0; }
 function deptMgrs(dept) { return __memA.filter(function (m) { return m.dept === dept && isDeptMgr(m); }); }
 function notifyDept(dept, rec, kind) {
@@ -1978,6 +2103,10 @@ function notifyDept(dept, rec, kind) {
 async function assignOnSave(rec) {
   try { await qmsMembers(); } catch (e) {}
   const f = formById(rec.form_id) || {};
+  if (Array.isArray(f.steps) && f.steps.length) {
+    const st0 = chainStart(rec);
+    if (st0) { notifyDept(st0.dept, rec, 'target'); return { dept: st0.dept, role: st0.role || '', why: rec.route_why, stage: 'chain' }; }
+  }
   const me = ((sbSession() || {}).email || '').toLowerCase();
   const mine = __memA.filter(function (m) { return m.email === me; })[0] || null;
   const fromDept = (mine && mine.dept) || rec.dept || f.dept || '';
@@ -4068,10 +4197,16 @@ function formEdit(q) {
           '<div><label class="fl">الدور المسؤول</label><select id="fRouteRole"><option value="">— طابور الإدارة —</option>' +
             DATA.roles.map(function (r) { return '<option value="' + esc(r.k) + '"' + (f.route && f.route.role === r.k ? ' selected' : '') + '>' + esc(r.n) + '</option>'; }).join('') + '</select></div>' +
         '</div>' +
-        '<div style="margin-top:8px"><label class="fl">خطوة مدير الإدارة قبل التحويل</label><select id="fMgrStep">' +
+        '<div style="margin-top:8px"><label class="fl">خطوة مدير الإدارة قبل التحويل (بتتجاهل لو فيه سلسلة تحت)</label><select id="fMgrStep">' +
           [['none', 'مفيش — يروح للهدف على طول'], ['approve', 'موافقة المدير الأول'], ['notify', 'إشعار للمدير بس']].map(function (o) {
             return '<option value="' + o[0] + '"' + ((f.mgrStep || 'none') === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
           }).join('') + '</select></div>' +
+        '<div style="margin-top:10px;border-top:1px solid var(--n-200);padding-top:8px">' +
+          '<b>سلسلة الموافقات</b>' +
+          '<p class="mut" style="font-size:12px">كل خطوة إدارة + دور، بالترتيب. أول خطوة هي اللي بتستقبل السجل، وآخر خطوة بترجّعه لإدارة النموذج. الرفض بيرجّع للخطوة اللي قبلها بسبب.</p>' +
+          '<div id="fSteps"></div>' +
+          '<div class="bar"><button class="btn s" id="fAddStep">أضف خطوة</button></div>' +
+        '</div>' +
       '</div>' +
       '<label class="fl">المواصفات المرتبطة</label>' +
       '<div class="bar" id="fStd" style="gap:6px">' +
@@ -4106,6 +4241,33 @@ function formEdit(q) {
       b.onclick = function () { fields.splice(+b.getAttribute('data-fdel'), 1); redrawFields(); };
     });
   };
+  let xsteps = (f.steps || []).map(function (x) { return { label: x.label || '', dept: x.dept || '', role: x.role || '' }; });
+  const stepRow = function (x, i) {
+    const dOpts = '<option value="">— إدارة —</option>' + allDepts().map(function (d) { return '<option value="' + esc(d.code) + '"' + (d.code === x.dept ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('');
+    const rOpts = '<option value="">— أي دور في الإدارة —</option>' + DATA.roles.map(function (r) { return '<option value="' + esc(r.k) + '"' + (r.k === x.role ? ' selected' : '') + '>' + esc(r.n) + '</option>'; }).join('');
+    return '<div class="rowitem" style="gap:6px;align-items:flex-end" data-srow="' + i + '">' +
+      '<div class="grow"><label class="fl">اسم الخطوة</label><input type="text" class="stLabel" value="' + esc(x.label) + '" placeholder="اعتماد مدير الإدارة"></div>' +
+      '<div><label class="fl">الإدارة</label><select class="stDept">' + dOpts + '</select></div>' +
+      '<div><label class="fl">الدور</label><select class="stRole">' + rOpts + '</select></div>' +
+      '<button class="btn s" style="min-height:30px;padding:2px 10px;font-size:12px;border-color:var(--bad);color:var(--bad)" data-sdel="' + i + '">حذف</button></div>';
+  };
+  const redrawSteps = function () {
+    const box = $('fSteps'); if (!box) return;
+    box.innerHTML = xsteps.length ? xsteps.map(stepRow).join('') : '<p class="mut">مفيش سلسلة — التوجيه هيمشي على المسار الافتراضي.</p>';
+    Array.prototype.forEach.call(box.querySelectorAll('[data-srow]'), function (row) {
+      const i = +row.getAttribute('data-srow');
+      const lab = row.querySelector('.stLabel'), dp = row.querySelector('.stDept'), rl = row.querySelector('.stRole');
+      if (lab) lab.oninput = function () { xsteps[i].label = lab.value; };
+      if (dp) dp.onchange = function () { xsteps[i].dept = dp.value; };
+      if (rl) rl.onchange = function () { xsteps[i].role = rl.value; };
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-sdel]'), function (b) {
+      b.onclick = function () { xsteps.splice(+b.getAttribute('data-sdel'), 1); redrawSteps(); };
+    });
+  };
+  redrawSteps();
+  const addStep = $('fAddStep');
+  if (addStep) addStep.onclick = function () { xsteps.push({ label: 'خطوة ' + (xsteps.length + 1), dept: '', role: '' }); redrawSteps(); };
   let xdepts = (f.depts || []).slice();
   const redrawX = function () {
     const box = $('fDepts'); if (!box) return;
@@ -4157,6 +4319,7 @@ function formEdit(q) {
       depts: xdepts.filter(function (c) { return c !== $('fDept').value; }),
       route: { dept: ($('fRouteDept') || {}).value || '', role: ($('fRouteRole') || {}).value || '' },
       mgrStep: ($('fMgrStep') || {}).value || 'none',
+      steps: xsteps.filter(function (x) { return x.dept; }),
       notes: $('fNotes').value.trim(),
       sign: ($('fSign').value || '').split(/[،,]/).map(function (s) { return s.trim(); }).filter(Boolean),
       active: true, at: f.at || new Date().toISOString()
@@ -4320,10 +4483,12 @@ function recEdit(q) {
       (cur && !isVoid(cur) && (cur.closed || cur.locked) && !isRO() ? '<button class="btn s" onclick="recReopen(\'' + esc(cur.id) + '\')">إعادة فتح</button>' : '') +
       (cur && !isVoid(cur) && !cur.closed && !cur.locked && !isRO() ? '<button class="btn s" style="border-color:var(--bad);color:var(--bad)" onclick="delRec(\'' + esc(cur.id) + '\')">حذف</button>' : '') +
       (cur && !isVoid(cur) && !isRO() ? '<button class="btn s" style="border-color:var(--warn);color:var(--warn)" onclick="recVoid(\'' + esc(cur.id) + '\')">إلغاء السجل</button>' : '') +
-      (cur && cur.appr_state === 'pending_mgr' && !isRO() ? '<button class="btn s" onclick="approveToTarget(\'' + esc(cur.id) + '\')">اعتماد وتحويل</button>' : '') + '</div>' +
+      (cur && cur.appr_state === 'pending_mgr' && !isRO() ? '<button class="btn s" onclick="approveToTarget(\'' + esc(cur.id) + '\')">اعتماد وتحويل</button>' : '') +
+      (cur && !isRO() && chainCurIdx(cur) >= 0 && chainMine(cur) ? '<button class="btn s" onclick="chainAsk(\'' + esc(cur.id) + '\', \'approve\')">اعتماد الخطوة</button><button class="btn s" style="border-color:var(--bad);color:var(--bad)" onclick="chainAsk(\'' + esc(cur.id) + '\', \'reject\')">رفض الخطوة</button>' : '') + '</div>' +
     '<h2>' + esc(f.code) + ' — ' + esc(fTitle(f)) + '</h2>' +
     voidBanner(cur) +
     apprBanner(cur) +
+    chainCard(cur) +
     '<div class="card" id="missCard"></div>' +
     '<p class="mut">إصدار ' + esc(f.rev || '00') + ' • ' + esc(deptName(f.dept)) + ' • ' + esc(catName(f.cat)) + ' ' + scopePill(f.scope) + '</p>' +
     '<div class="card">' +
@@ -4755,11 +4920,17 @@ function queuePage() {
     return '<tr' + (mine ? ' style="background:#fffdf5"' : '') + '>' +
       '<td><b dir="ltr">' + esc(r.code || '') + '</b>' + (r.no ? (' • ' + esc(r.no)) : '') + '<div class="sub">' + esc(r.title || '') + '</div></td>' +
       '<td>' + esc(deptName(r.assigned_dept)) + '</td>' +
-      '<td>' + (r.appr_state === 'pending_mgr' ? '<b style="color:var(--brand-600)">بند موافقة</b>' : (r.assigned_role ? esc(r.assigned_role) : '<span class="mut">طابور الإدارة</span>')) + '</td>' +
+      '<td>' + (function () {
+        const ci = chainCurIdx(r);
+        if (ci >= 0) { const st = chainState(r)[ci]; return '<b style="color:var(--brand-600)">' + esc(st.label) + '</b><div class="sub">خطوة ' + (ci + 1) + ' من ' + chainState(r).length + '</div>'; }
+        if (r.appr_state === 'pending_mgr') return '<b style="color:var(--brand-600)">بند موافقة</b>';
+        return r.assigned_role ? esc(r.assigned_role) : '<span class="mut">طابور الإدارة</span>';
+      })() + '</td>' +
       '<td>' + esc(fmtD(String(r.assigned_at || r.at || '').slice(0, 10))) + '</td>' +
       '<td><b style="color:' + (waitLabel(r.assigned_at).indexOf('يوم') >= 0 ? 'var(--bad)' : 'var(--n-700)') + '">' + esc(waitLabel(r.assigned_at)) + '</b></td>' +
       '<td><button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="go(\'rec?id=' + encodeURIComponent(r.id) + '\')">فتح</button>' +
-        (mine && !isRO() && r.appr_state === 'pending_mgr' ? ' <button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="approveToTarget(\'' + esc(r.id) + '\')">اعتماد وتحويل</button>' : '') +
+        (mine && !isRO() && chainCurIdx(r) >= 0 && chainMine(r) ? ' <button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="chainAsk(\'' + esc(r.id) + '\', \'approve\')">اعتماد</button><button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px;border-color:var(--bad);color:var(--bad)" onclick="chainAsk(\'' + esc(r.id) + '\', \'reject\')">رفض</button>' : '') +
+        (mine && !isRO() && chainCurIdx(r) < 0 && r.appr_state === 'pending_mgr' ? ' <button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="approveToTarget(\'' + esc(r.id) + '\')">اعتماد وتحويل</button>' : '') +
         (mine && !isRO() && r.appr_state !== 'pending_mgr' ? ' <button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="recClose(\'' + esc(r.id) + '\')">استلام وإغلاق</button>' : '') + '</td></tr>';
   }).join('');
   app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'home\')">رجوع</button>' +
