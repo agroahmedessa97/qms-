@@ -9,6 +9,9 @@
 /sql/*
   Cache-Control: no-store
 
+/*.sql
+  Cache-Control: no-store
+
 /*.md
   Cache-Control: no-store
 

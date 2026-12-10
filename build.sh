@@ -24,7 +24,7 @@ SWF=$(grep -o "FALLBACK = '[^']*'" sw.js | head -1 | sed "s/.*'\(.*\)'/\1/")
 if [ "${2:-}" = "--pack" ]; then
   STG=/tmp/qms-pack
   rm -rf "$STG"; mkdir -p "$STG"
-  ( cd "$(dirname "$0")" && tar -cf - --exclude='.git*' --exclude='sql' --exclude='supabase' --exclude='*.md' --exclude='build.sh' . ) | ( cd "$STG" && tar -xf - )
+  ( cd "$(dirname "$0")" && tar -cf - --exclude='.git*' --exclude='sql' --exclude='supabase' --exclude='*.md' --exclude='build.sh' --exclude='*.mjs' . ) | ( cd "$STG" && tar -xf - )
   BAD=$(cd "$STG" && find . -name '.*' -not -name '.' | head -1)
   if [ -n "$BAD" ]; then echo "FAIL: dotfile in publish tree: $BAD"; exit 1; fi
   OUT="/downloads/qms-build-$NEW.zip"
