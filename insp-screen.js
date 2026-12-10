@@ -145,7 +145,8 @@
           '<span class="insp-no" style="color:#98a2b3">' + it.no + '</span></div>' +
           '<div><div class="insp-b">' + esc(it.text) + '</div>' +
           '<div class="insp-ev">' + it.bindings.map(function (b) {
-            return esc(b.desc) + ' → <b>' + esc(stLabel(b.state)) + '</b>' + (b.why ? ' (' + esc(b.why) + ')' : '');
+            return esc(b.desc) + ' → <b>' + esc(stLabel(b.state)) + '</b>' + (b.why ? ' (' + esc(b.why) + ')' : '') +
+              (b.pendingLocal ? ' <span style="color:#b54708">· الإثبات على الجهاز ده ولسه ما اترفعش للسجل العام</span>' : '');
           }).join('<br>') + '</div>' +
           (ctx.canEdit ? '<div style="margin-top:6px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
             '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
@@ -207,6 +208,16 @@
         '</div>' +
         '<div class="insp-chips insp-noprint">' + chips + '</div>' +
         (ctx.banner ? '<div class="insp-banner">' + esc(ctx.banner) + '</div>' : '') +
+        (ctx.data && ctx.data.stalePending
+          ? '<div class="insp-banner" style="border-color:#f0b429;background:#fffaeb">' +
+            '<b>' + ctx.data.stalePending + ' إثبات</b> متسجل على الجهاز ده ولسه ما وصلش للسجل العام من أكتر من يوم. ' +
+            'افتح الشاشة والنت شغال عشان يترفع — لحد ما يترفع، الإثبات موجود هنا بس ومش باين لحد تاني.' +
+            '</div>' : '') +
+        (ctx.data && ctx.data.noLogo
+          ? '<div class="insp-banner" style="border-color:#cbd5e1;background:#f8fafc">' +
+            'اللوجو مش مرفوع في بيانات الشركة، فملف التفتيش بيطلع بالاسم من غير علامة. ' +
+            'ارفعه من «بيانات الشركة» وهيظهر في رأس الملف تلقائياً.' +
+            '</div>' : '') +
         heroHTML(run, checklist, ctx) +
         cmpHTML(run, ctx) +
         '<div class="insp-grid">' + classesHTML(run, checklist) + ownerHTML(run, ctx) + '</div>' +

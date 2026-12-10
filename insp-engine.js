@@ -118,6 +118,7 @@
 
     if (binding.kind === 'manual') {
       var m = data.manual[manualKey(checklist.id, item.no)];
+      out.pendingLocal = !!(m && m.pending);
       if (m && (m.verified || m.state === 'covered')) {
         out.state = STATE.COVERED;
         out.why = 'إثبات يدوي موثّق' + (m.by ? ' — ' + m.by : '');

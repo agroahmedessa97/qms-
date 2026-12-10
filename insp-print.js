@@ -62,12 +62,14 @@
       '.sign{display:flex;gap:30px;margin-top:26px;font-size:9.5pt}' +
       '.sign div{flex:1;border-top:1px solid #101828;padding-top:6px}' +
       '.hdr{display:flex;align-items:center;gap:12px;border-bottom:2px solid #101828;padding-bottom:8px}' +
+      '.hdr.nologo{padding-right:12px;border-right:5px solid #0f766e}' +
+      '.hdr.nologo .co{font-size:15pt;letter-spacing:-0.2px}' +
       '.hdr img{height:46px;width:auto;object-fit:contain}' +
       '.hdr .co{font-size:13pt;font-weight:800;line-height:1.3}' +
       '.hdr .sub{font-size:9pt;color:#475467}' +
       'thead{display:table-header-group}' +
       '</style></head><body>' +
-      '<div class="hdr">' +
+      '<div class="hdr' + (ctx.logo ? '' : ' nologo') + '">' +
         (ctx.logo ? '<img src="' + esc(ctx.logo) + '" alt="" onerror="this.style.display=\'none\'">' : '') +
         '<div><div class="co">' + esc(ctx.company || '') + '</div>' +
         '<div class="sub">ملف التفتيش — ' + esc(cl.title) + '</div></div></div>' +

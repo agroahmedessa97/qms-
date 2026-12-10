@@ -107,6 +107,21 @@
     return out;
   }
 
+  /* إثباتات على الجهاز ده لسه ما وصلتش للسجل العام، وعادّي عليها أكتر من يوم.
+     لازم تبان، مش تفضل مستنية في صمت. */
+  function stalePending() {
+    var n = 0, cut = Date.now() - 86400000;
+    [manualMap(), itemNotes()].forEach(function (map) {
+      Object.keys(map).forEach(function (k) {
+        var v = map[k];
+        if (!v || !v.pending) return;
+        var t = v.at ? Date.parse(v.at) : 0;
+        if (!t || t < cut) n++;
+      });
+    });
+    return n;
+  }
+
   function data() {
     var m = formsMeta();
     return {
@@ -114,7 +129,9 @@
       formFreq: m.freq,
       formTitles: m.titles,
       manual: manualMap(),
-      itemNotes: itemNotes()
+      itemNotes: itemNotes(),
+      stalePending: stalePending(),
+      noLogo: !coLogo()
     };
   }
 
