@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-111">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-112">
 </head>
 
 <body>
@@ -5608,13 +5608,20 @@ function fileBar(sheets, name) {
     }
     busy = true;
     if (meta) meta.textContent = 'بنجهّز الملف…';
-    pdfFromSheets(sheets).then(function (pdf) {
+    /* الورق بيتقرأ وقت البناء مش وقت فتح المعاينة: ورقة المرفقات بتتضاف بعد كده */
+    const liveSheets = function () {
+      const area = $('printarea');
+      const l = area ? Array.prototype.slice.call(area.querySelectorAll('.sheet')) : [];
+      return l.length ? l : sheets;
+    };
+    const use = liveSheets();
+    pdfFromSheets(use).then(function (pdf) {
       busy = false;
       if (!pdf) { if (meta) meta.textContent = name; toast('تعذّر تجهيز الملف.', 'err'); return; }
       const blob = pdf.output('blob');
       if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }
       blobUrl = URL.createObjectURL(blob);
-      if (meta) meta.textContent = esc(name) + ' • ' + sheets.length + ' صفحة • ' + Math.max(1, Math.round(blob.size / 1024)) + ' ك.ب';
+      if (meta) meta.textContent = name + ' • ' + use.length + ' صفحة • ' + Math.max(1, Math.round(blob.size / 1024)) + ' ك.ب';
       then(blob);
     }).catch(function (e) {
       busy = false;
@@ -9120,7 +9127,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-111';
+window.QMS_BUILD = '2026-12-10-112';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -11923,11 +11930,11 @@ function analysisDel(i) {
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-111"></script>
-<script src="insp-print.js?v=2026-12-10-111"></script>
-<script src="insp-screen.js?v=2026-12-10-111"></script>
-<script src="insp-catalog.js?v=2026-12-10-111"></script>
-<script src="insp-editor.js?v=2026-12-10-111"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-111"></script>
+<script src="insp-engine.js?v=2026-12-10-112"></script>
+<script src="insp-print.js?v=2026-12-10-112"></script>
+<script src="insp-screen.js?v=2026-12-10-112"></script>
+<script src="insp-catalog.js?v=2026-12-10-112"></script>
+<script src="insp-editor.js?v=2026-12-10-112"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-112"></script>
 <script src="qms-sync.js"></script>
 </body></html>
