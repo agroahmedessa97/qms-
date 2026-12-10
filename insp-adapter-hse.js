@@ -244,11 +244,44 @@
     } catch (e) { return String(v); }
   }
 
+  /* سجل ممكن التطبيق يكتب أثر التعديل جواه بدل جدول منفصل.
+     بنقراه من أي خاصية في السجل عبارة عن مصفوفة عناصرها فيها by و fields/changes.
+     من غير ما نخترع اسم خاصية: بنشوف الشكل. */
+  function recEditLog(rec) {
+    if (!rec) return [];
+    var keys = Object.keys(rec);
+    for (var i = 0; i < keys.length; i++) {
+      var v = rec[keys[i]];
+      if (!Array.isArray(v) || !v.length) continue;
+      var last = v[v.length - 1];
+      if (last && typeof last === 'object' && (last.by || last.who) && (last.fields || last.changes)) {
+        return v.map(function (e) {
+          return {
+            at: e.at || e.date || null,
+            by: e.by || e.who || '',
+            role: e.role || '',
+            changes: e.changes || e.fields || {}
+          };
+        });
+      }
+    }
+    return [];
+  }
+
   /* آخر تعديل على سجل معيّن، أو null */
   function editsFor(store, id) {
     var rows = editRows().filter(function (r) {
       return r && String(r.store) === String(store) && String(r.id) === String(id);
     });
+    if (!rows.length) {
+      /* بنقرا السجل الخام على طول — findRecord بينده norm، وnorm بينده هنا */
+      var all = listOf(readStore(store)), raw = null;
+      for (var i = 0; i < all.length; i++) {
+        if (all[i] && String(all[i].id || all[i].key || all[i].rec_key) === String(id)) { raw = all[i]; break; }
+      }
+      var own = recEditLog(raw);
+      if (own.length) rows = own;
+    }
     if (!rows.length) return null;
     var last = rows[rows.length - 1];
     var changed = Object.keys(last.changes || {});
@@ -270,7 +303,9 @@
     date: 'التاريخ', by: 'اللي عمله', who: 'اللي اتدرب', items: 'بنود الفحص',
     course: 'الموضوع', type: 'النوع', person: 'الشخص', action: 'الإجراء اللي اتاخد',
     participants: 'المشاركين', report: 'نتيجة التجربة', end: 'وقت الانتهاء',
-    eqName: 'اسم المعدة', eqId: 'كود المعدة'
+    eqName: 'اسم المعدة', eqId: 'كود المعدة',
+    kind: 'نوع الإصابة', desc: 'وصف الحادث',
+    what: 'موضوع التحقيق', root: 'السبب الجذري', actions: 'الإجراءات'
   };
 
   /* بيرجّع السجل بشكلين: الخام (عشان نقارن القيم قبل وبعد) والمحوّل */
@@ -302,6 +337,18 @@
   }
 
   /* التعديل: بيتسجل، وبيتمرر للتطبيق يحفظه. مفيش كتابة من هنا. */
+  /* دور اللي بعدّل، لو التطبيق معلنه. مش بنخترعه: لو مش معروف بيتبعت فاضي
+     والتطبيق بيرفض لو الدور شرط عنده. */
+  function roleOf() {
+    var cands = [root.HSE_ROLE, root.hseRole, root.USER_ROLE];
+    for (var i = 0; i < cands.length; i++) { if (cands[i]) return String(cands[i]); }
+    try {
+      var c = root.CLOUD;
+      if (c && c.user && (c.user.role || c.user.roleName)) return String(c.user.role || c.user.roleName);
+    } catch (e) {}
+    return '';
+  }
+
   function applyRepair(p) {
     p = p || {};
     var store = p.store, id = p.id, by = (p.by || '').trim();
@@ -321,15 +368,30 @@
     });
     if (!Object.keys(changes).length) return Promise.resolve({ ok: false, err: 'مفيش تغيير في أي حقل' });
     var log = { kind: 'insp-repair', at: new Date().toISOString(), by: by, store: store, id: String(id), changes: changes };
-    if (typeof root.hseApplyPatch !== 'function') {
+    /* مسار الحفظ الوحيد المسموح: دالة التطبيق نفسه. المحوّل ما بيكتبش في التخزين
+       ولا في السيرفر بنفسه — لو الدالة مش موجودة، بنرفض ونقول السبب. */
+    var hook = (typeof root.HSE_SAVE_PATCH === 'function') ? root.HSE_SAVE_PATCH
+      : (typeof root.hseApplyPatch === 'function' ? root.hseApplyPatch : null);
+    if (!hook) {
       return Promise.resolve({ ok: false, err: 'التعديل لازم يمر على تطبيق السلامة — مسار الحفظ مش متاح هنا', log: log });
     }
+    var patch = {};
+    Object.keys(changes).forEach(function (k) { patch[k] = changes[k].to; });
     var out;
-    try { out = root.hseApplyPatch({ store: store, id: id, values: values, log: log }); }
+    try {
+      out = (hook === root.HSE_SAVE_PATCH)
+        ? root.HSE_SAVE_PATCH({ store: store, id: id, patch: patch, editedBy: by, role: roleOf() })
+        : root.hseApplyPatch({ store: store, id: id, values: values, log: log });
+    }
     catch (e) { return Promise.resolve({ ok: false, err: String((e && e.message) || e), log: log }); }
     return Promise.resolve(out).then(function (r) {
-      if (r === false || (r && r.ok === false)) return { ok: false, err: (r && r.err) || 'التطبيق رفض التعديل', log: log };
-      return { ok: true, log: log, changes: changes };
+      if (r === false || (r && r.ok === false)) {
+        return { ok: false, err: (r && (r.error || r.err)) || 'التطبيق رفض التعديل', log: log };
+      }
+      /* التطبيق بيرجع وقت التعديل والاسم اللي كتبه هو — بناخدهم زي ما هم */
+      if (r && r.at) log.at = r.at;
+      if (r && r.by) log.by = r.by;
+      return { ok: true, log: log, changes: changes, at: log.at, by: log.by };
     });
   }
 
