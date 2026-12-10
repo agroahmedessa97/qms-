@@ -242,8 +242,23 @@
     var k = p.checklistId + ':' + p.itemNo;
     if (p.verified) {
       var row = { verified: true, by: p.by || '', kind: p.kind || '', note: p.note || '', at: new Date().toISOString(), pending: true };
+      if (p.file && p.file.dataUrl) {
+        /* المرفق جاهز ومضغوط من الشاشة: بيتحفظ مع الصف نفسه، فبيوصل مع السجل العام
+           وبيبان في الملف المطبوع على أي جهاز. */
+        row.file = { name: p.file.name || 'photo.jpg', type: p.file.type || 'image/jpeg', dataUrl: p.file.dataUrl, at: new Date().toISOString() };
+        all[k] = row;
+        safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+        return pushEvidenceRow('manual', k, row).then(function (ok) {
+          if (ok) {
+            var m = manualMap();
+            if (m[k]) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
+          }
+          if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+          return row;
+        });
+      }
       if (p.file) {
-        /* بنرفع الملف الأول وبعدها بنسجّل الإثبات، عشان ما يبقاش عندنا إثبات من غير مرفقه */
+        /* لو حد بعت File خام، بنحاول نرفعه على الباكِت (لسه مقفول بسياسة RLS) */
         return uploadEvidenceFile(p.file).then(function (meta) {
           if (meta) row.file = meta; else row.fileError = true;
           all[k] = row;

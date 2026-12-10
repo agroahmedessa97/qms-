@@ -35,7 +35,7 @@
             (function () {
               var e = ((ctx.data && ctx.data.manual) || {})[checklistId + ':' + it.no];
               if (!e || !e.file) return '';
-              var url = (ctx.files || {})[e.file.path];
+              var url = e.file.dataUrl || (ctx.files || {})[e.file.path];
               return (url ? '<br><img src="' + esc(url) + '" alt="" style="max-width:100%;max-height:110px;margin-top:4px">' : '') +
                 '<br>مرفق: ' + esc(e.file.name || '') + (url ? '' : ' (مرفق في التطبيق)');
             })() + '</td>' +
