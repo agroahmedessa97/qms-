@@ -457,19 +457,124 @@
     safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
   }
 
-  function snapDay(t) { var d = new Date(t); return isNaN(d.getTime()) ? '' : d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  /* يوم بصيغة YYYY-MM-DD بأصفار — المفتاح ده بيروح السيرفر، فلازم يكون ثابت
+     ومقروء، مش «2026-12-8» في جهاز و«2026-12-08» في جهاز تاني. */
+  function snapDay(t) {
+    var d = new Date(t);
+    if (isNaN(d.getTime())) return '';
+    var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  }
+
+  /* مفتاح صف اللقطة على السيرفر: قائمة واحدة في يوم واحد = صف واحد.
+     insp_runs جدول عام (company_id, kind, rec_key, data) وموجود أصلاً،
+     فمش محتاجين جدول جديد — بس نوع kind = 'snap' ومفتاح «القائمة:اليوم». */
+  function snapRecKey(snap) { return snap.checklistId + ':' + snapDay(snap.at); }
+
+  /* اللقطة بتروح السيرفر كمان، مش على الجهاز بس. لو الفتحة دي فشلت، اللقطة
+     بتفضل على الجهاز ومعلمة «مستنية» وبتترفع أول ما الشبكة ترجع. */
+  function pushSnapshot(snap) {
+    var co = companyId();
+    if (!snap || !snap.checklistId) return Promise.resolve(false);
+    if (!co || typeof root.sbFetch !== 'function') return Promise.resolve(false);
+    var clean = {};
+    for (var k in snap) { if (k !== 'pending') clean[k] = snap[k]; }
+    return root.sbFetch('/rest/v1/insp_runs?on_conflict=company_id,kind,rec_key', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: [{ company_id: co, kind: 'snap', rec_key: snapRecKey(snap), data: clean }]
+    }).then(function () { return true; }).catch(function () { return false; });
+  }
+
+  function writeSnaps(all) {
+    all = all.filter(function (s) { return s && s.checklistId && s.at; });
+    all.sort(function (a, b) { return new Date(a.at) - new Date(b.at); });
+    if (all.length > 400) all = all.slice(-400);
+    safe(function () { root.localStorage.setItem((root.PFX || '') + 'insp:runs', JSON.stringify(all)); });
+    return all;
+  }
 
   function saveSnapshot(snap) {
-    var key = (root.PFX || '') + 'insp:runs';
-    var all = [];
-    try { all = JSON.parse(root.localStorage.getItem(key) || '[]'); } catch (e) { all = []; }
+    var all = snapshots();
     /* لقطة واحدة لكل قائمة في اليوم — الضغط مرتين مش بيعمل تاريخ مكرر */
     if (snap && snap.checklistId) {
       all = all.filter(function (s) { return !(s && s.checklistId === snap.checklistId && snapDay(s.at) === snapDay(snap.at)); });
     }
-    all.push(snap);
-    if (all.length > 180) all = all.slice(-180);
-    safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+    var rec = {};
+    for (var k in snap) rec[k] = snap[k];
+    rec.pending = true;
+    all.push(rec);
+    writeSnaps(all);
+    pushSnapshot(rec).then(function (ok) {
+      if (!ok) return;
+      var now = snapshots();
+      var hit = false;
+      now.forEach(function (s) {
+        if (s && s.checklistId === rec.checklistId && snapDay(s.at) === snapDay(rec.at) && s.pending) { delete s.pending; hit = true; }
+      });
+      if (hit) writeSnaps(now);
+    });
+    return rec;
+  }
+
+  /* تاريخ الرقم على السيرفر: بنرفع اللي مستني، وبنسحب الباقي، وبندمج.
+     القاعدة: صف السيرفر بيكسب لو نفس القائمة ونفس اليوم، إلا صف على الجهاز
+     لسه مستني (لسه ما اترفعش) — ده بيكسب عشان ما نضيعش قياس اتعمل أوفلاين. */
+  function syncSnapshots() {
+    var co = companyId();
+    if (!co || typeof root.sbFetch !== 'function') return Promise.resolve({ synced: false, why: 'local' });
+    var local = snapshots();
+    var pending = local.filter(function (s) { return s && s.pending; });
+    var up = Promise.all(pending.map(function (s) {
+      return pushSnapshot(s).then(function (ok) {
+        if (ok) {
+          var now = snapshots();
+          now.forEach(function (x) {
+            if (x && x.checklistId === s.checklistId && snapDay(x.at) === snapDay(s.at) && x.pending) delete x.pending;
+          });
+          writeSnaps(now);
+        }
+        return ok;
+      });
+    }));
+    return up.then(function () {
+      return root.sbFetch('/rest/v1/insp_runs?select=rec_key,data&company_id=eq.' + co + '&kind=eq.snap&deleted=eq.false');
+    }).then(function (rows) {
+      var merged = {}, changed = false, server = 0;
+      snapshots().forEach(function (s) { merged[s.checklistId + '|' + snapDay(s.at)] = s; });
+      (rows || []).forEach(function (r) {
+        var d = r && r.data;
+        if (!d || !d.checklistId || !d.at) return;
+        server++;
+        var k = d.checklistId + '|' + snapDay(d.at);
+        var here = merged[k];
+        /* القاعدة: آخر قياس لليوم هو اللي بيكسب، أياً كان الجهاز اللي عمله.
+           لو الوقت زي زي، اللي على الجهاز بيكسب (ده اللي القارئ شايفه قدامه).
+           ولقطة لسه ما اترفعتش ما بتتمسحش أبداً. */
+        if (here) {
+          if (here.pending) return;
+          var hereAt = new Date(here.at).getTime(), srvAt = new Date(d.at).getTime();
+          if (!(srvAt > hereAt)) return;
+        }
+        merged[k] = d;
+      });
+      var out = Object.keys(merged).map(function (k) { return merged[k]; });
+      var before = snapshots().length;
+      writeSnaps(out);
+      changed = out.length !== before;
+      /* اللي على الجهاز ومالوش صف على السيرفر بيترفع (تاريخ قديم من قبل الجدول) */
+      var seen = {};
+      (rows || []).forEach(function (r) { if (r && r.rec_key) seen[r.rec_key] = 1; });
+      var backfill = snapshots().filter(function (s) { return !s.pending && !seen[snapRecKey(s)]; }).slice(-60);
+      return Promise.all(backfill.map(function (s) {
+        return pushSnapshot(s).then(function (ok) { if (ok) changed = true; return ok; });
+      })).then(function () { return { synced: true, server: server, backfilled: backfill.length, changed: changed }; });
+    }).catch(function () { return { synced: false, why: 'offline' }; });
+  }
+
+  /* عدد اللقطات اللي لسه ما اترفعتش — الشاشة بتقولها في سطر واحد */
+  function snapPending() {
+    return snapshots().filter(function (s) { return s && s.pending; }).length;
   }
 
   /* الرقم بيتسجل لوحده مرة كل يوم لكل قائمة، عشان تاريخ الرقم يبقى موجود
@@ -710,8 +815,12 @@
     pullCatalog().then(function (changed) {
       if (changed && handle && handle.refresh) handle.refresh({ catalog: catalogCurrent() });
     });
+    /* تاريخ الرقم: رفع اللقطات المستنية وسحب اللي اتسجل من جهاز تاني */
+    syncSnapshots().then(function (r) {
+      if (r && r.changed && handle && handle.refresh) handle.refresh({ snapshots: snapshots() });
+    });
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveDocEvidence: saveDocEvidence, syncEvidence: syncEvidence, deleteEvidence: deleteEvidence, deleteObject: deleteObject, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveDocEvidence: saveDocEvidence, syncEvidence: syncEvidence, deleteEvidence: deleteEvidence, deleteObject: deleteObject, saveNA: saveNA, saveSnapshot: saveSnapshot, pushSnapshot: pushSnapshot, syncSnapshots: syncSnapshots, snapPending: snapPending, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);
