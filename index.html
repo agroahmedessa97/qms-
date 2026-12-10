@@ -4056,7 +4056,19 @@ function recEdit(q) {
   const fid = q.get('f');
   const cur = id ? allRecs().filter(function (r) { return r.id === id; })[0] : null;
   const f = cur ? formById(cur.form_id) : formById(fid);
-  if (!f) { $('app').innerHTML = '<div class="warn">النموذج مش موجود.</div><div class="bar"><button class="btn s" onclick="go(\'recs\')">رجوع</button></div>'; return; }
+  if (!f) {
+    if (cur) {
+      $('app').innerHTML = recSnapView(cur);
+      const sb = $('snapPr'); if (sb) sb.onclick = function () { snapPrint(cur); };
+      return;
+    }
+    if (id) {
+      $('app').innerHTML = '<div class="warn"><b>السجل مش موجود.</b> اللينك ده بيشاور على سجل مش موجود في الشركة دي — ممكن يكون اتمسح، أو اللينك بتاع شركة تانية. السجل نفسه مش موجود، والنموذج مش هو المشكلة.</div><div class="bar"><button class="btn s" onclick="go(\'recs\')">رجوع للسجلات المعبأة</button></div>';
+      return;
+    }
+    $('app').innerHTML = '<div class="warn"><b>تعريف النموذج مش موجود.</b> الكود «' + esc(fid || '') + '» مش في الكتالوج الحالي، ومفيش سجل محفوظ بيتفتح بيه.</div><div class="bar"><button class="btn s" onclick="go(\'recs\')">رجوع للسجلات المعبأة</button></div>';
+    return;
+  }
   if (!canSeeForm(f)) { $('app').innerHTML = '<div class="warn">مش من صلاحياتك تشوف النموذج ده.</div>'; return; }
   const r = cur || {
     id: '', form_id: f.id, code: f.code, title: f.title, rev: f.rev, dept: f.dept,
@@ -4078,6 +4090,8 @@ function recEdit(q) {
       (cur ? '<button class="btn s" onclick="printRec(\'' + esc(cur.id) + '\')">طباعة</button>' : '') +
       (cur ? '<button class="btn s" onclick="printQrLabel(\'' + esc(cur.id) + '\')">كود QR</button>' : '') +
       (cur ? '<button class="btn s" onclick="go(\'assist?rec=' + encodeURIComponent(cur.id) + '\')">تحليل البند</button>' : '') +
+      (cur && !cur.closed && !isRO() ? '<button class="btn s" onclick="recClose(\'' + esc(cur.id) + '\')">قفل السجل</button>' : '') +
+      (cur && cur.closed && !isRO() ? '<button class="btn s" onclick="recReopen(\'' + esc(cur.id) + '\')">إعادة فتح</button>' : '') +
       (cur && !isRO() ? '<button class="btn s" style="border-color:var(--bad);color:var(--bad)" onclick="delRec(\'' + esc(cur.id) + '\')">حذف</button>' : '') + '</div>' +
     '<h2>' + esc(f.code) + ' — ' + esc(fTitle(f)) + '</h2>' +
     '<div class="card" id="missCard"></div>' +
@@ -4112,6 +4126,8 @@ function recEdit(q) {
         '<button class="btn s" id="rSavePrint">حفظ وطباعة</button></div>' +
       '<p id="rMsg" class="mut"></p>' +
     '</div>' +
+    (cur && cur.closed ? '<div class="warn" style="margin:8px 0"><b>السجل مقفول.</b> اتقفل في ' + esc(fmtDT(cur.closed.at)) + ' بواسطة ' + esc(cur.closed.by || '') + (cur.closed.role ? (' (' + esc(cur.closed.role) + ')') : '') + ' — للقراءة فقط.</div>' : '') +
+    '<div class="card" id="attCard"></div>' +
     '<div class="card" id="voiceCard"></div>';
 
   const collect = function () {
@@ -4133,7 +4149,8 @@ function recEdit(q) {
       form_id: f.id, code: f.code, title: f.title, rev: f.rev, dept: f.dept,
       no: ($('rNo').value || '').trim(), date: $('rDate').value || todayISO(),
       by: r.by || (sbSession() || {}).email || '', values: values, rows: rows,
-      voice: vlist, status: r.locked ? 'approved' : 'done', at: new Date().toISOString(),
+      voice: vlist, attachments: attList(r), closed: r.closed || null, reopen: r.reopen || [],
+      status: r.closed ? 'closed' : (r.locked ? 'approved' : 'done'), at: new Date().toISOString(),
       rev: r.rev || f.rev, locked: !!r.locked, sig: r.sig || null, sigs: r.sigs || []
     };
   };
@@ -4148,6 +4165,19 @@ function recEdit(q) {
     tr.scrollIntoView({ block: 'nearest' });
   };
   $('rAdd10').onclick = function () { for (let i = 0; i < 10; i++) $('rAddRow').click(); };
+  /* المرفقات: مكوّن واحد بيتحط على أي سجل */
+  const attPaint = function () {
+    const el = $('attCard'); if (!el) return;
+    el.innerHTML = attCardHtml(r);
+    attWire(r, attPaint);
+  };
+  if (!r.id) { r.id = uid('rc'); }
+  attPaint();
+  /* السجل المقفول للقراءة فقط */
+  if (r.closed) {
+    Array.prototype.forEach.call(app.querySelectorAll('input,select,textarea'), function (x) { x.disabled = true; });
+    ['rAddRow','rAdd10','rSave','rSavePrint'].forEach(function (k) { const b = $(k); if (b) b.disabled = true; });
+  }
   const afterSave = function (rec, then) {
     const lnk = q.get('lnk'), rel = q.get('rel');
     if (!lnk || !rel) { then(); return; }
@@ -4295,6 +4325,11 @@ function delRec(id) {
   if (!confirm('يتشال السجل ده من الشاشات ويبقى في سلة المحذوفات 48 ساعة؟ مسؤول النظام يقدر يرجّعه في أي وقت قبل كده.')) return;
   let _gone = null;
   try { _gone = allRecs().filter(function (r) { return r.id === id; })[0] || null; } catch (e) {}
+  try {
+    if (_gone && Array.isArray(_gone.attachments) && _gone.attachments.length && typeof cloudDel === 'function') {
+      _gone.attachments.forEach(function (a) { try { Promise.resolve(cloudDel(a.p)).catch(function(){}); } catch (e) {} });
+    }
+  } catch (e) {}
   removeFrom(ST.recs, id);
   const _lbl = _gone ? ((_gone.code || '') + (_gone.no ? (' ' + _gone.no) : '') + (_gone.title ? (' — ' + _gone.title) : '')).trim() : '';
   syEnqueueTomb(ST.recs, id, { label: _lbl || null });
@@ -5573,6 +5608,203 @@ async function doPrint(spec) {
   await openPreview(sheets, (spec && (spec.code || spec.title)) ? String(spec.code || spec.title) : 'qms');
 }
 
+
+
+
+/* ================= سجل بدون تعريف نموذج: عرض وطباعة من النسخة المحفوظة ================= */
+function snapRowsHtml(rec){
+  const rows = Array.isArray(rec.rows) ? rec.rows : [];
+  if (!rows.length) return '';
+  const cols = Array.isArray(rec.cols) ? rec.cols : null;
+  const head = cols ? '<tr>' + cols.map(function(c){ return '<th>' + esc(typeof c === 'string' ? c : (c && (c.t || c.title || c.name)) || '') + '</th>'; }).join('') + '</tr>' : '';
+  const body = rows.map(function(row){
+    if (Array.isArray(row)) return '<tr>' + row.map(function(c){ return '<td>' + esc(c == null ? '' : String(c)) + '</td>'; }).join('') + '</tr>';
+    const ks = cols ? cols.map(function(c){ return typeof c === 'string' ? c : (c && (c.k || c.key || c.t)); }) : Object.keys(row || {});
+    return '<tr>' + ks.map(function(k){ return '<td>' + esc(row && row[k] != null ? String(row[k]) : '') + '</td>'; }).join('') + '</tr>';
+  }).join('');
+  return '<table class="tbl" style="width:100%;border-collapse:collapse;margin-top:8px">' + head + body + '</table>';
+}
+function snapValuesHtml(rec){
+  const v = rec.values || {};
+  const ks = Object.keys(v).filter(function(k){ const x = v[k]; return x != null && String(x).trim() !== ''; });
+  if (!ks.length) return '<div class="mut" style="font-size:12px">مفيش قيم محفوظة في السجل ده.</div>';
+  return '<table class="tbl" style="width:100%;border-collapse:collapse;margin-top:8px">' +
+    ks.map(function(k){ return '<tr><td style="width:42%;vertical-align:top"><b>' + esc(k) + '</b></td><td>' + esc(String(v[k])) + '</td></tr>'; }).join('') +
+    '</table>';
+}
+function snapStatusAr(st){
+  const m = { open:'مفتوح', draft:'مسودة', done:'منفّذ', closed:'مقفول', approved:'معتمد', rejected:'مرفوض' };
+  return m[String(st||'')] || String(st||'');
+}
+function snapHeadRows(rec){
+  return [['كود النموذج', rec.code], ['اسم النموذج', rec.title], ['القسم', rec.dept], ['رقم السجل', rec.no],
+          ['التاريخ', rec.date], ['بواسطة', rec.by], ['الحالة', snapStatusAr(rec.status)]]
+    .filter(function(x){ return x[1] != null && String(x[1]).trim() !== ''; })
+    .map(function(x){ return '<tr><td style="width:32%;vertical-align:top"><b>' + esc(x[0]) + '</b></td><td>' + esc(String(x[1])) + '</td></tr>'; }).join('');
+}
+function snapSheetHtml(rec){
+  return '<div class="sheet"><div class="sh-doc">' +
+    '<div style="font-size:9px;color:#555;margin-bottom:4px">' + esc((typeof CLOUD !== 'undefined' && CLOUD.company && CLOUD.company.name) ? CLOUD.company.name : '') + '</div>' +
+    '<h3 style="margin:0 0 2px">' + esc(rec.title || 'سجل') + '</h3>' +
+    '<div style="font-size:10px;color:#555;margin-bottom:6px">' + esc(rec.code || '') + (rec.rev ? (' • مراجعة ' + esc(rec.rev)) : '') + '</div>' +
+    '<table style="width:100%;border-collapse:collapse;font-size:10px">' + snapHeadRows(rec) + '</table>' +
+    '<div class="sh-block"><h4>القيم المسجلة</h4>' + snapValuesHtml(rec) + '</div>' +
+    (Array.isArray(rec.rows) && rec.rows.length ? ('<div class="sh-block"><h4>الجدول</h4>' + snapRowsHtml(rec) + '</div>') : '') +
+    '<div style="font-size:9px;color:#666;margin-top:10px">نسخة محفوظة من السجل — تعريف النموذج مش موجود في الكتالوج الحالي. الورقة دي هي السجل زي ما اتحفظ.</div>' +
+    '</div></div>';
+}
+function snapPrint(rec){
+  const area = $('printarea');
+  if (!area) return;
+  area.innerHTML = snapSheetHtml(rec);
+  area.className = 'preview';
+  try { window.print(); } catch (e) {}
+}
+function recSnapView(rec){
+  return '<div class="warn" style="margin-bottom:8px"><b>تعريف النموذج مش موجود.</b> السجل «' + esc(rec.code || '') + '» محفوظ، بس النموذج اللي اتعمل بيه مش في الكتالوج الحالي. السجل معروض من نسخته المحفوظة — قراءة وطباعة بس، ومش هينفع يتعدّل.</div>' +
+    '<div class="card"><b>بيانات السجل</b><table style="width:100%;border-collapse:collapse;margin-top:6px">' + snapHeadRows(rec) + '</table></div>' +
+    '<div class="card"><b>القيم المسجلة</b>' + snapValuesHtml(rec) + '</div>' +
+    (Array.isArray(rec.rows) && rec.rows.length ? '<div class="card"><b>الجدول</b>' + snapRowsHtml(rec) + '</div>' : '') +
+    '<div class="bar"><button class="btn" id="snapPr">طباعة السجل</button><button class="btn s" onclick="go(\'recs\')">رجوع للسجلات المعبأة</button></div>';
+}
+
+/* ================= قفل السجل وإعادة فتحه ================= */
+function recRoleNow(){ try { return (CLOUD.company||{}).role || (sbSession()||{}).role || ''; } catch(e){ return ''; } }
+function recClose(id){
+  const r = allRecs().filter(function(x){ return String(x.id)===String(id); })[0];
+  if(!r) return;
+  const who = (sbSession()||{}).email || r.by || '';
+  const nm = prompt('اسم من يقفل السجل:', who);
+  if(nm===null) return;
+  const role = prompt('الدور (qgm/qm/qa/qa_mgr/qc/member):', recRoleNow() || 'qa');
+  if(role===null) return;
+  if(!String(nm).trim()){ toast('القفل محتاج اسم.', 'err'); return; }
+  r.closed = { by: String(nm).trim(), role: String(role||'').trim(), at: new Date().toISOString() };
+  r.status = 'closed';
+  upsert(ST.recs, r); syEnqueue(); schedulePush();
+  try { if(typeof qnAdd==='function') qnAdd({ type:'rec.closed', key:'rc:'+r.id, title:'سجل اتقفل: '+(r.code||'')+(r.no?(' • '+r.no):''), body:'بواسطة '+r.closed.by }); } catch(e){}
+  toast('السجل اتقفل.', 'ok');
+  go('recs');
+}
+function recReopen(id){
+  const r = allRecs().filter(function(x){ return String(x.id)===String(id); })[0];
+  if(!r || !r.closed) return;
+  const why = prompt('سبب إعادة الفتح (إلزامي):','');
+  if(why===null) return;
+  if(!String(why).trim()){ toast('إعادة الفتح محتاجة سبب مكتوب.', 'err'); return; }
+  r.reopen = (r.reopen||[]).concat([{ by:(sbSession()||{}).email||'', at:new Date().toISOString(), why:String(why).trim(), was:r.closed }]);
+  r.closed = null; r.status = 'draft';
+  upsert(ST.recs, r); syEnqueue(); schedulePush();
+  toast('السجل اتفتح تاني — السبب متسجل.', 'ok');
+  go('recs');
+}
+
+/* ================= المرفقات: مكوّن واحد لكل السجلات ================= */
+function attExt(m){ const x=String(m||'').toLowerCase();
+  if(/^image\//.test(x)) return 'صورة';
+  if(x.indexOf('pdf')>=0) return 'PDF';
+  if(x.indexOf('word')>=0||x.indexOf('document')>=0) return 'وورد';
+  if(x.indexOf('sheet')>=0||x.indexOf('excel')>=0) return 'إكسل';
+  return 'ملف'; }
+function attSize(n){ n=+n||0; if(n<1024) return n+' ب'; if(n<1048576) return (n/1024).toFixed(0)+' ك.ب'; return (n/1048576).toFixed(1)+' م.ب'; }
+function attList(rec){ return (rec && Array.isArray(rec.attachments)) ? rec.attachments : []; }
+function attCardHtml(rec){
+  const list = attList(rec);
+  const rows = list.map(function(a,i){
+    return '<div class="rowitem" style="align-items:flex-start;gap:8px;display:flex">' +
+      '<div class="grow" style="flex:1"><b>' + esc(a.n||'ملف') + '</b> ' +
+      '<span class="mut" style="font-size:11px">' + esc(attExt(a.m)) + ' • ' + esc(attSize(a.s)) + '</span></div>' +
+      '<a class="btn s" href="' + esc(cloudUrl(a.p)) + '" target="_blank" rel="noopener">فتح</a>' +
+      '<button class="btn s" data-attdel="' + i + '" style="border-color:var(--bad);color:var(--bad)">حذف</button>' +
+      '</div>';
+  }).join('');
+  return '<b>المرفقات والإثبات</b>' +
+    '<p class="mut" style="font-size:12px;margin:4px 0">صورة أو PDF أو وورد أو إكسل. الملف بيتخزن في البكت والسجل بيحمل مساره بس.</p>' +
+    '<div id="attListBox">' + (rows || '<div class="mut" style="font-size:12px">مفيش مرفقات.</div>') + '</div>' +
+    '<div class="bar" style="margin-top:8px"><input type="file" id="attFile" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx" style="display:none">' +
+    '<button class="btn s" id="attPick">أضف ملف</button><span id="attMsg" class="mut" style="font-size:12px"></span></div>';
+}
+function attWire(rec, repaint){
+  const pick=$('attPick'), inp=$('attFile');
+  if(!pick||!inp) return;
+  pick.onclick=function(){ inp.click(); };
+  inp.onchange=function(){ const f=inp.files&&inp.files[0]; if(!f) return; attAdd(rec,f,repaint); inp.value=''; };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-attdel]'),function(b){
+    b.onclick=function(){ attDel(rec, +b.getAttribute('data-attdel'), repaint); };
+  });
+}
+function attEnsureRow(rec){
+  return new Promise(function(res){
+    if(!sbTok()||!CLOUD.company){ res(false); return; }
+    try{ upsert(ST.recs, rec); syEnqueue(); }catch(e){}
+    let done=false;
+    const fin=function(v){ if(done) return; done=true; res(v); };
+    try{ Promise.resolve(syFlush()).then(function(){ fin(true); }, function(){ fin(false); }); }catch(e){ fin(false); }
+    setTimeout(function(){ fin(true); }, 6000);
+  });
+}
+function attAdd(rec, file, repaint){
+  const msg=$('attMsg'); const say=function(t){ if(msg) msg.textContent=t||''; };
+  if(!file) return;
+  if(file.size > 10485760){ say('الملف أكبر من ١٠ ميجا — البكت بيرفضه.'); return; }
+  say('برفع…');
+  attEnsureRow(rec).then(function(ok){
+    if(!ok){ say('مش قادر أسجّل السجل على السيرفر — المرفق محتاج نت.'); return; }
+    const nm=String(file.name||'file').replace(/[^\w.\-]+/g,'_').slice(-80);
+    const fid='a'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+    let path='';
+    try{ path=cloudPath(rec.id, fid, nm); }catch(e){ say('مسار الملف مش اتكوّن.'); return; }
+    return cloudPut(path, file).then(function(r){
+      if(!r||!r.ok){ say('الرفع فشل: '+((r&&r.err)||'')+' — السجل مااتغيرش.'); return; }
+      rec.attachments=attList(rec).concat([{p:path,n:file.name||nm,m:file.type||'application/octet-stream',s:file.size||0,at:new Date().toISOString()}]);
+      upsert(ST.recs, rec); syEnqueue(); schedulePush();
+      say('اترفع واتحفظ على السجل.');
+      if(repaint) repaint();
+    });
+  }).catch(function(e){ say('فشل: '+String((e&&e.message)||e).slice(0,80)); });
+}
+function attDel(rec, i, repaint){
+  const list=attList(rec); const a=list[i]; if(!a) return;
+  if(!confirm('يتشال المرفق «'+(a.n||'')+'» من السجل ومن البكت؟')) return;
+  const rest=list.filter(function(_,k){ return k!==i; });
+  const finish=function(){
+    rec.attachments=rest; upsert(ST.recs, rec); syEnqueue(); schedulePush();
+    if(repaint) repaint();
+  };
+  try{ Promise.resolve(cloudDel(a.p)).then(finish, finish); }catch(e){ finish(); }
+}
+async function attDataUrl(path){
+  try{
+    const t=sbTok(); if(!t) return '';
+    const r=await fetch(cloudUrl(path),{headers:{apikey:SB_KEY,Authorization:'Bearer '+t}});
+    if(!r.ok) return '';
+    const b=await r.blob();
+    return await new Promise(function(res){ const fr=new FileReader(); fr.onload=function(){res(String(fr.result||''));}; fr.onerror=function(){res('');}; fr.readAsDataURL(b); });
+  }catch(e){ return ''; }
+}
+async function attPrintAppend(rec){
+  const list=attList(rec); if(!list.length) return;
+  const area=$('printarea'); if(!area) return;
+  const sheets=area.querySelectorAll('.sheet'); if(!sheets.length) return;
+  const imgs=[];
+  for(let i=0;i<list.length && i<5;i++){
+    const a=list[i];
+    const du=/^image\//.test(String(a.m||'')) ? await attDataUrl(a.p) : '';
+    imgs.push({a:a,du:du});
+  }
+  const box=sheets[sheets.length-1].querySelector('.sh-doc');
+  if(!box) return;
+  const div=document.createElement('div');
+  div.className='sh-block';
+  div.innerHTML='<h4>الإثبات والمرفقات</h4>'+
+    imgs.map(function(x){
+      return '<div style="margin:4px 0"><b>'+esc(x.a.n||'ملف')+'</b> <span style="font-size:8px;color:#555">'+esc(attExt(x.a.m))+' • '+esc(attSize(x.a.s))+'</span>'+
+        (x.du?'<div><img src="'+x.du+'" style="max-width:100%;max-height:120mm;border:1px solid #ccc;margin-top:3px"></div>':'')+'</div>';
+    }).join('')+
+    (list.length>imgs.length ? '<div style="font-size:9px">و'+(list.length-imgs.length)+' مرفقات أخرى في النظام — راجع السجل '+esc(rec.no||rec.id||'')+'</div>' : '');
+  box.appendChild(div);
+}
+
 /* ---------- طباعة سجل معبّى ---------- */
 function printRec(id) {
   const r = allRecs().filter(function (x) { return x.id === id; })[0];
@@ -5603,7 +5835,7 @@ function printRec(id) {
     notes: r.note || '',
     sign: (f.sign && f.sign.length) ? f.sign : DATA.print.sign
   };
-  doPrint(spec);
+  Promise.resolve(doPrint(spec)).then(function(){ attPrintAppend(r); });
 }
 function printBlank(formId) {
   const f = formById(formId);
