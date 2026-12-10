@@ -206,17 +206,16 @@
             '<button class="insp-btn" data-act="csv">تصدير CSV</button>' +
           '</div>' +
         '</div>' +
+        (ctx._printedNoLogo && !ctx.logo
+          ? '<div class="insp-note insp-noprint" style="color:#b54708;margin:-2px 0 10px">' +
+            'الملف طلع بالاسم من غير علامة لأن لوجو الشركة مش مرفوع. ارفعه من «بيانات الشركة» وهيظهر في رأس الملف تلقائياً.' +
+            '</div>' : '') +
         '<div class="insp-chips insp-noprint">' + chips + '</div>' +
         (ctx.banner ? '<div class="insp-banner">' + esc(ctx.banner) + '</div>' : '') +
         (ctx.data && ctx.data.stalePending
           ? '<div class="insp-banner" style="border-color:#f0b429;background:#fffaeb">' +
             '<b>' + ctx.data.stalePending + ' إثبات</b> متسجل على الجهاز ده ولسه ما وصلش للسجل العام من أكتر من يوم. ' +
             'افتح الشاشة والنت شغال عشان يترفع — لحد ما يترفع، الإثبات موجود هنا بس ومش باين لحد تاني.' +
-            '</div>' : '') +
-        (ctx.data && ctx.data.noLogo
-          ? '<div class="insp-banner" style="border-color:#cbd5e1;background:#f8fafc">' +
-            'اللوجو مش مرفوع في بيانات الشركة، فملف التفتيش بيطلع بالاسم من غير علامة. ' +
-            'ارفعه من «بيانات الشركة» وهيظهر في رأس الملف تلقائياً.' +
             '</div>' : '') +
         heroHTML(run, checklist, ctx) +
         cmpHTML(run, ctx) +
@@ -241,7 +240,11 @@
       b.addEventListener('click', function () {
         var act = b.getAttribute('data-act');
         if (act === 'cl') { ctx.checklistId = b.getAttribute('data-id'); render(el, ctx); return; }
-        if (act === 'print') { if (root.InspPrint) root.InspPrint.print(ctx, id); else root.print(); return; }
+        if (act === 'print') {
+          if (root.InspPrint) root.InspPrint.print(ctx, id); else root.print();
+          if (!ctx.logo) { ctx._printedNoLogo = true; render(el, ctx); }
+          return;
+        }
         if (act === 'snap') {
           var snap = E.snapshot(run);
           ctx.snapshots = (ctx.snapshots || []).concat([snap]);
