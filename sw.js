@@ -1,13 +1,16 @@
 /* منظومة إدارة الجودة — العمل دون اتصال
    الملف ده مابيعتمدش على أي مسار ثابت: بياخد مساره من self.registration.scope،
    فبيشتغل من أي مجلد وعلى أي هوست. */
-const CACHE = 'qms-2026-12-10-97';
+const CACHE = 'qms-2026-12-10-98';
 const BASE = new URL('./', self.registration.scope).href;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => Promise.all([BASE, BASE + 'index.html', BASE + 'manifest.json', BASE + 'qms-sync.js', BASE + 'icon-192.png', BASE + 'icon-512.png', BASE + 'icon-512-maskable.png']
+      .then((c) => Promise.all([BASE, BASE + 'index.html', BASE + 'manifest.json', BASE + 'qms-sync.js',
+            BASE + 'insp-engine.js', BASE + 'insp-print.js', BASE + 'insp-screen.js',
+            BASE + 'insp-screen.css', BASE + 'insp-catalog.js', BASE + 'insp-editor.js',
+            BASE + 'insp-adapter-qms.js', BASE + 'icon-192.png', BASE + 'icon-512.png', BASE + 'icon-512-maskable.png']
           .map((u) => c.add(u).catch(() => null))))
       .then(() => self.skipWaiting())
   );

@@ -118,6 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-98">
 </head>
 
 <body>
@@ -9830,81 +9831,27 @@ async function insBuild(k) {
 function inspPage() {
   const app = $('app');
   if (!app) return;
-  app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'home\')">رجوع</button></div>' +
-    '<h2>جهّزني للتفتيش</h2>' +
-    '<p class="mut" style="font-size:12px">اختار نوع التفتيش اللي جاي، والنظام يطلّع النواقص اللي بتخصه هو بس — من بياناتك الحقيقية، في ورقة واحدة تتطبع أو تتصدّر.</p>' +
-    '<div class="card"><label class="fl">نوع التفتيش</label><select id="insType">' +
-      INS_TYPES.map(function (t) { return '<option value="' + t.k + '">' + esc(t.name) + '</option>'; }).join('') +
-    '</select><p id="insNote" class="mut" style="font-size:12px"></p>' +
-    '<div class="bar"><button class="btn" id="insView">جهّز الورقة</button>' +
-      '<button class="btn s" id="insPdf">تصدير PDF</button>' +
-      '<button class="btn s" id="insWord">تصدير Word</button>' +
-      '<button class="btn s" id="insPrint">طباعة</button></div>' +
-    '<p id="insMsg" class="mut" style="font-size:12px"></p></div>' +
-    '<div id="insPreview"></div>';
-
-  const msg = function (x) { const m = $('insMsg'); if (m) m.textContent = x; };
-  const note = function () {
-    const t = insTypeByK($('insType').value);
-    const n = $('insNote'); if (n) n.textContent = t.note;
+  app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'home\')">رجوع</button>' +
+    '<button class="btn s" id="inspTabS">شاشة الجاهزية</button>' +
+    '<button class="btn s" id="inspTabE">تحرير القوائم</button></div>' +
+    '<div id="inspHost"></div>';
+  const host = $('inspHost');
+  const paint = function (which) {
+    host.innerHTML = '';
+    if (which === 'edit') {
+      if (!window.InspEditor || !window.InspQms || !InspQms.mountEditor) {
+        host.innerHTML = '<div class="warn">محرر القوائم مش محمّل في النسخة دي.</div>';
+        return;
+      }
+      InspQms.mountEditor(host, { onSaved: function () { paint('screen'); } });
+    } else {
+      if (!window.InspQms) { host.innerHTML = '<div class="warn">شاشة الجاهزية مش محمّلة في النسخة دي.</div>'; return; }
+      InspQms.mountApp(host);
+    }
   };
-  $('insType').onchange = note; note();
-
-  const view = async function () {
-    const k = $('insType').value;
-    msg('بنجهّز الورقة…');
-    const r = await insBuild(k);
-    try {
-      const avail = Math.max(240, window.innerWidth - 24);
-      r.sheets.forEach(function (sh) {
-        const w = sh.offsetWidth || 794;
-        sh.style.zoom = String(Math.min(1, avail / w).toFixed(3));
-        sh.style.marginBottom = '10px';
-      });
-    } catch (e) {}
-    const box = $('insPreview');
-    if (box) box.innerHTML = '<div class="card"><b>' + esc(r.g.t.name) + '</b>' +
-      (r.g.noStds
-        ? '<div class="sub" style="color:var(--bad)">مفيش مواصفات معلنة للشركة — أعلن الشهادات من شاشة «الشهادات والمواصفات» الأول، وإلا الورقة مش هتقيس حاجة.</div>'
-        : '<div class="sub">نواقص لازم تتقفل: ' + r.g.blocking + ' • وثائق ناقصة: ' + r.g.docsGap.length +
-          ' • عدم مطابقات مفتوحة: ' + r.g.ncs.length + ' • إجراءات مفتوحة: ' + r.g.capas.length +
-          ' • نماذج دورية ناقصة: ' + r.g.periodic.length + '</div>') + '</div>';
-    msg('الورقة جاهزة تحت — دي نفس اللي هتتصدّر وتتطبع.');
-    window.scrollTo(0, document.body.scrollHeight);
-    return r;
-  };
-  const dl = function (blob, name) {
-    const u = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = u; a.download = name;
-    document.body.appendChild(a); a.click();
-    setTimeout(function () { try { a.remove(); URL.revokeObjectURL(u); } catch (e) {} }, 1500);
-  };
-
-  $('insView').onclick = function () { view(); };
-  $('insPdf').onclick = async function () {
-    msg('بنجهّز PDF…');
-    const r = await view();
-    const pdf = await pdfFromSheets(r.sheets);
-    if (!pdf) { msg('توليد PDF مش متاح — استخدم «طباعة» واختار PDF.'); return; }
-    dl(pdf.output('blob'), 'تجهيز-التفتيش-' + r.g.t.k + '.pdf');
-    msg('PDF اتصدّر.');
-  };
-  $('insWord').onclick = async function () {
-    msg('بنجهّز Word…');
-    const r = await view();
-    const body = r.sheets.map(function (s) { return s.innerHTML; }).join('<br style="page-break-after:always">');
-    const html = '<html dir="rtl" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">' +
-      '<head><meta charset="utf-8"><style>body{font-family:Cairo,Arial;direction:rtl}table{border-collapse:collapse;width:100%}td,th{border:1px solid #444;padding:4px;font-size:11pt}</style></head>' +
-      '<body>' + body + '</body></html>';
-    dl(new Blob(['\ufeff' + html], { type: 'application/msword' }), 'تجهيز-التفتيش-' + r.g.t.k + '.doc');
-    msg('Word اتصدّر.');
-  };
-  $('insPrint').onclick = async function () {
-    await view();
-    msg('اختار الطابعة أو «حفظ كـ PDF» من نافذة الطباعة.');
-    setTimeout(function () { try { window.print(); } catch (e) {} }, 400);
-  };
+  $('inspTabS').onclick = function () { paint('screen'); };
+  $('inspTabE').onclick = function () { paint('edit'); };
+  paint('screen');
 }
 
 /* ==================================================================
@@ -11246,5 +11193,11 @@ function analysisDel(i) {
 }
 
 </script>
+<script src="insp-engine.js?v=2026-12-10-98"></script>
+<script src="insp-print.js?v=2026-12-10-98"></script>
+<script src="insp-screen.js?v=2026-12-10-98"></script>
+<script src="insp-catalog.js?v=2026-12-10-98"></script>
+<script src="insp-editor.js?v=2026-12-10-98"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-98"></script>
 <script src="qms-sync.js"></script>
 </body></html>

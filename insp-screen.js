@@ -1,0 +1,294 @@
+/* insp-screen.js — شاشة الجاهزية للتفتيش (واجهة فقط، الحساب في insp-engine.js)
+   الاستخدام:
+     InspScreen.mount(el, {
+       catalog, checklistId, data, company, now,
+       snapshots: [],            // لقطات محفوظة (اختياري)
+       canEdit: true,            // إظهار أزرار الإثبات اليدوي و«لا ينطبق»
+       on: { manual(payload), na(payload), snapshot(snap), openItem(itemNo) }
+     })
+*/
+(function (root) {
+  'use strict';
+  var E = root.InspEngine || (typeof require === 'function' ? require('./insp-engine.js') : null);
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function pctTxt(p) { return p === null || p === undefined ? '—' : (Math.round(p * 10) / 10) + '%'; }
+  function stLabel(s) { return (E.STATE_LABEL || {})[s] || s; }
+  function clsLabel(c) { return (E.CLS_LABEL || {})[c] || c; }
+
+  function checklistOptions(catalog) {
+    return (catalog.checklists || []).filter(function (c) { return c.active !== false; });
+  }
+
+  function authorityName(catalog, id) {
+    var a = (catalog.authorities || []).filter(function (x) { return x.id === id; })[0];
+    return a ? (a.short || a.name) : id;
+  }
+
+  /* ---------- أجزاء الشاشة ---------- */
+  function heroHTML(run, checklist, ctx) {
+    var t = run.totals;
+    var vClass = run.overall.verdict;
+    var vText = vClass === 'pass' ? 'مطابق لقاعدة ' + authorityName(ctx.catalog, checklist.authority)
+      : vClass === 'fail' ? 'غير مطابق' : 'مش قادر أحكم';
+    return '' +
+      '<div class="insp-hero">' +
+        '<p class="insp-sentence"><b>أكبر سبب للرقم ده:</b> ' + esc((run.reason && run.reason.sentence) || '') +
+          ((run.reason && run.reason.action) ? ' ' + esc(run.reason.action) : '') +
+          '<span class="insp-sub" style="display:block;margin-top:4px">والرقم ده اللي الملف يثبته النهاردة، مش حكم على الشغل.</span></p>' +
+        '<div class="insp-hero-main">' +
+          '<div class="insp-hero-num"><div class="insp-big">' + pctTxt(run.overall.pct) + '</div>' +
+            '<div class="insp-sub">' + t.covered + ' بند مغطى من ' + t.scored + ' بند محتسب</div></div>' +
+          '<div class="insp-hero-verdict"><span class="insp-verdict ' + vClass + '">' + esc(vText) + '</span>' +
+            (run.overall.headline && run.overall.verdict === 'fail' ? '<div class="insp-sub" style="margin-top:10px;line-height:1.7">' + esc(run.overall.headline) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="insp-counts">' +
+          '<div><b>' + t.items + '</b>بند في القائمة</div>' +
+          '<div><b>' + t.covered + '</b>مغطى</div>' +
+          '<div><b>' + t.partial + '</b>جزئي</div>' +
+          '<div><b>' + t.missing + '</b>ناقص</div>' +
+          '<div><b>' + t.unverifiable + '</b>مش قابل للتحقق</div>' +
+          '<div><b>' + t.na + '</b>لا ينطبق</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function classesHTML(run, checklist) {
+    var rows = run.classes.map(function (c) {
+      var rule = (checklist.scoring && checklist.scoring.cats && checklist.scoring.cats[c.cls]) || { min: 80, maxViol: 0 };
+      return '<tr>' +
+        '<td data-l="الفئة"><span class="insp-cls ' + c.cls + '">' + c.cls + '</span> ' + esc(c.label) + '</td>' +
+        '<td data-l="المحتسب">' + c.scored + ' <span class="insp-rule">(' + c.items + ' بند)</span></td>' +
+        '<td data-l="الاستيفاء"><div style="display:flex;align-items:center;gap:8px"><span>' + pctTxt(c.pct) + '</span>' +
+          '<span class="insp-bar"><i class="' + (c.pass ? 'pass' : 'fail') + '" style="width:' + (c.pct || 0) + '%"></i></span></div></td>' +
+        '<td data-l="مخالفات">' + c.viol + '</td>' +
+        '<td data-l="شرط الهيئة" class="insp-rule">' + rule.min + '% وبحد أقصى ' + rule.maxViol + ' مخالفة</td>' +
+        '<td data-l="النتيجة">' + (c.pct === null ? '<span class="insp-st unverifiable">مش محتسب</span>'
+          : c.pass ? '<span class="insp-st covered">مطابق</span>' : '<span class="insp-st missing">غير مطابق</span>') + '</td>' +
+        '</tr>';
+    }).join('');
+    return '<div class="insp-card"><h3>قاعدة الجهة — كل فئة لوحدها، مش متوسط</h3>' +
+      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>الفئة</th><th>المحتسب</th><th>الاستيفاء</th><th>مخالفات</th><th>شرط الهيئة</th><th>النتيجة</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div></div>';
+  }
+
+  function roleName(ctx, key) {
+    var r = (ctx.catalog.roles || {})[key];
+    return r || key;
+  }
+
+  function ownerHTML(run, ctx) {
+    var rows = run.byOwner.map(function (o) {
+      return '<tr><td data-l="المسؤول">' + esc(roleName(ctx, o.key)) + '</td>' +
+        '<td data-l="الجاهزية">' + (o.pct === null ? '—' : pctTxt(o.pct)) + '</td>' +
+        '<td data-l="مغطى / محتسب">' + o.covered + ' / ' + o.scored + '</td>' +
+        '<td data-l="ناقص">' + o.gaps + '</td>' +
+        '<td data-l="إثبات يدوي" class="insp-rule">' + o.unverifiable + '</td></tr>';
+    }).join('');
+    return '<div class="insp-card"><h3>الجاهزية حسب المسؤول</h3>' +
+      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>المسؤول</th><th>الجاهزية</th><th>مغطى/محتسب</th><th>ناقص</th><th>إثبات يدوي</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="5" class="insp-empty">مفيش بيانات</td></tr>') + '</tbody></table></div></div>';
+  }
+
+  function sectionHTML(run, checklist) {
+    var title = {};
+    (checklist.sections || []).forEach(function (s) { title[s.id] = s.title; });
+    var rows = run.bySection.map(function (s) {
+      return '<tr><td data-l="القسم">' + esc(title[s.key] || s.key) + '</td>' +
+        '<td data-l="الجاهزية">' + (s.pct === null ? '—' : pctTxt(s.pct)) + '</td>' +
+        '<td data-l="مغطى / محتسب">' + s.covered + ' / ' + s.scored + '</td><td data-l="ناقص">' + s.gaps + '</td></tr>';
+    }).join('');
+    return '<div class="insp-card"><h3>الجاهزية حسب قسم القائمة</h3>' +
+      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>القسم</th><th>الجاهزية</th><th>مغطى/محتسب</th><th>ناقص</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+
+  function gapHTML(it, ctx, run) {
+    var cl = it.cls;
+    var owner = it.owner;
+        return '<div class="insp-gap" data-item="' + it.no + '">' +
+      '<div class="insp-no">' + it.no + '<br><span class="insp-cls ' + cl + '">' + cl + '</span></div>' +
+      '<div><div class="insp-txt">' + esc(it.text) + '</div>' +
+        '<div class="insp-why">' + esc((it.missingWhat && it.missingWhat[0]) || it.note || '') + '</div>' +
+        '<div class="insp-close">إزاي يتقفل: ' + esc(it.close || '') + '</div>' +
+      '</div>' +
+      '<div style="text-align:left"><span class="insp-owner">' + esc(roleName(ctx, owner)) + '</span>' +
+        '<div style="margin-top:8px"><span class="insp-st ' + it.state + '">' + esc(stLabel(it.state)) + '</span></div>' +
+        (ctx.canEdit ? '<div style="margin-top:8px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
+          '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
+      '</div>' +
+    '</div>';
+  }
+
+  function itemsHTML(run, ctx, checklist) {
+    var secs = checklist.sections || [];
+    var bySec = {};
+    run.items.forEach(function (it) {
+      var k = it.sec || 'عام';
+      (bySec[k] = bySec[k] || []).push(it);
+    });
+    var html = '';
+    secs.forEach(function (s) {
+      var list = bySec[s.id] || [];
+      if (!list.length) return;
+      html += '<details class="insp-details"><summary>' + esc(s.title) + ' — ' + list.length + ' بند ' +
+        '<span class="insp-rule">(' + esc(s.ref || '') + ')</span></summary>';
+      list.forEach(function (it) {
+        html += '<div class="insp-item"><div><span class="insp-cls ' + it.cls + '">' + it.cls + '</span> ' +
+          '<span class="insp-no" style="color:#98a2b3">' + it.no + '</span></div>' +
+          '<div><div class="insp-b">' + esc(it.text) + '</div>' +
+          '<div class="insp-ev">' + it.bindings.map(function (b) {
+            return esc(b.desc) + ' → <b>' + esc(stLabel(b.state)) + '</b>' + (b.why ? ' (' + esc(b.why) + ')' : '');
+          }).join('<br>') + '</div>' +
+          (ctx.canEdit ? '<div style="margin-top:6px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
+            '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
+          '</div></div>';
+      });
+      html += '</details>';
+    });
+    if (bySec['عام']) {
+      html += '<div class="insp-card"><h3>بنود مش تابعة لقسم</h3></div>';
+    }
+    return html;
+  }
+
+  function cmpHTML(run, ctx) {
+    var snaps = (ctx.snapshots || []).slice().sort(function (a, b) { return new Date(a.at) - new Date(b.at); });
+    if (!snaps.length) return '';
+    var last = snaps[snaps.length - 1];
+    var cur = E.snapshot(run);
+    var cmp = E.compare(last, cur);
+    if (!cmp) return '';
+    return '<div class="insp-card"><h3>مقارنة بآخر لقطة (' + esc(new Date(last.at).toLocaleDateString('ar-EG')) + ')</h3>' +
+      '<div class="insp-cmp">' +
+        '<div><b class="' + (cmp.delta > 0 ? 'insp-up' : cmp.delta < 0 ? 'insp-down' : '') + '">' +
+          (cmp.delta === null ? '—' : (cmp.delta > 0 ? '+' : '') + cmp.delta + ' نقطة') + '</b>الفرق</div>' +
+        '<div><b class="insp-up">' + cmp.improved.length + '</b>بند اتحسن</div>' +
+        '<div><b class="insp-down">' + cmp.regressed.length + '</b>بند اتراجع</div>' +
+        '<div><b>' + (cmp.verdict.from === 'pass' ? 'مطابق' : cmp.verdict.from === 'fail' ? 'غير مطابق' : '—') + ' → ' +
+          (cmp.verdict.to === 'pass' ? 'مطابق' : cmp.verdict.to === 'fail' ? 'غير مطابق' : '—') + '</b>الحكم</div>' +
+      '</div>' +
+      (cmp.regressed.length ? '<div class="insp-note insp-down">اتراجع: بنود ' + cmp.regressed.map(function (x) { return x.no; }).join('، ') + '</div>' : '') +
+      '</div>';
+  }
+
+  /* ---------- الشاشة كاملة ---------- */
+  function render(el, ctx) {
+    var catalog = ctx.catalog;
+    var list = checklistOptions(catalog);
+    var id = ctx.checklistId || (list[0] && list[0].id);
+    var checklist = E.findChecklist(catalog, id);
+    var run = E.run({ catalog: catalog, checklistId: id, data: ctx.data, now: ctx.now });
+
+    var chips = list.map(function (c) {
+      return '<button class="insp-chip" data-act="cl" data-id="' + esc(c.id) + '" aria-pressed="' + (c.id === id) + '">' +
+        esc(authorityName(catalog, c.authority)) + ' — ' + esc(c.title) +
+        '<span class="insp-mini">' + (c.items || []).length + ' بند</span></button>';
+    }).join('');
+
+    var html = '' +
+      '<div class="insp-wrap">' +
+        '<div class="insp-h insp-noprint">' +
+          '<div><h2>الجاهزية للتفتيش</h2>' +
+            '<div class="insp-sub">' + esc(ctx.company || '') + ' · ' + esc(checklist.code || '') + ' · إصدار ' + esc(checklist.edition || '01') +
+            ' · آخر حساب ' + esc(new Date(run.at).toLocaleString('ar-EG')) + '</div></div>' +
+          '<div class="insp-toolbar">' +
+            '<button class="insp-btn primary" data-act="print">اطبع ملف التفتيش</button>' +
+            '<button class="insp-btn" data-act="snap">حفظ لقطة</button>' +
+            '<button class="insp-btn" data-act="csv">تصدير CSV</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="insp-chips insp-noprint">' + chips + '</div>' +
+        (ctx.banner ? '<div class="insp-banner">' + esc(ctx.banner) + '</div>' : '') +
+        heroHTML(run, checklist, ctx) +
+        cmpHTML(run, ctx) +
+        '<div class="insp-grid">' + classesHTML(run, checklist) + ownerHTML(run, ctx) + '</div>' +
+        sectionHTML(run, checklist) +
+        '<div class="insp-card"><h3>الناقص — الحرج الأول، ومين مسؤول، وإزاي يتقفل</h3>' +
+          (run.gaps.length ? run.gaps.map(function (it) { return gapHTML(it, ctx, run); }).join('')
+            : '<div class="insp-empty">مفيش بنود ناقصة في القائمة دي 👌</div>') +
+        '</div>' +
+        '<div class="insp-card"><h3>كل البنود بقسمها ودليلها</h3>' + itemsHTML(run, ctx, checklist) +
+          '<div class="insp-note">' + esc(catalog.caveat || '') + '</div>' +
+        '</div>' +
+      '</div>';
+
+    el.innerHTML = html;
+    wire(el, ctx, id, run);
+    return run;
+  }
+
+  function wire(el, ctx, id, run) {
+    el.querySelectorAll('[data-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-act');
+        if (act === 'cl') { ctx.checklistId = b.getAttribute('data-id'); render(el, ctx); return; }
+        if (act === 'print') { if (root.InspPrint) root.InspPrint.print(ctx, id); else root.print(); return; }
+        if (act === 'snap') {
+          var snap = E.snapshot(run);
+          ctx.snapshots = (ctx.snapshots || []).concat([snap]);
+          if (ctx.on && ctx.on.snapshot) ctx.on.snapshot(snap);
+          render(el, ctx);
+          return;
+        }
+        if (act === 'csv') { if (root.InspPrint) root.InspPrint.csv(run); return; }
+        if (act === 'ev' || act === 'na') {
+          var no = +b.getAttribute('data-no');
+          var item = run.items.filter(function (x) { return x.no === no; })[0];
+          openDialog(el, ctx, id, item, act === 'na');
+        }
+      });
+    });
+  }
+
+  function openDialog(el, ctx, id, item, isNA) {
+    var dlg = document.createElement('div');
+    dlg.className = 'insp-dlg';
+    dlg.innerHTML = '<div class="insp-dlg-in">' +
+      '<h4>' + (isNA ? 'البند لا ينطبق' : 'إثبات يدوي للبند') + ' ' + item.no + '</h4>' +
+      '<div class="insp-sub" style="margin-bottom:8px">' + esc(item.text) + '</div>' +
+      (isNA
+        ? '<label>ليه مش منطبق؟</label><textarea id="insp-why" placeholder="مثال: المنشأة مش بتستخدم دورات مياه مشتركة..."></textarea>'
+        : '<label>نوع الإثبات</label><input id="insp-kind" placeholder="صورة / معاينة / مستند مرفوع">' +
+          '<label>الوصف أو رقم المرفق</label><textarea id="insp-note" placeholder="وصف قصير للإثبات ورقم المستند"></textarea>' +
+          '<label>اللي أثبته</label><input id="insp-by" placeholder="الاسم">') +
+      '<div class="insp-dlg-act">' +
+        '<button class="insp-btn primary" data-ok="1">تأكيد</button>' +
+        '<button class="insp-btn ghost" data-cancel="1">إلغاء</button>' +
+      '</div></div>';
+    el.appendChild(dlg);
+    dlg.querySelector('[data-cancel]').addEventListener('click', function () { dlg.remove(); });
+    dlg.querySelector('[data-ok]').addEventListener('click', function () {
+      var payload = { checklistId: id, itemNo: item.no };
+      if (isNA) {
+        payload.na = true;
+        payload.why = (dlg.querySelector('#insp-why') || {}).value || '';
+        if (ctx.on && ctx.on.na) ctx.on.na(payload);
+      } else {
+        payload.verified = true;
+        payload.kind = (dlg.querySelector('#insp-kind') || {}).value || '';
+        payload.note = (dlg.querySelector('#insp-note') || {}).value || '';
+        payload.by = (dlg.querySelector('#insp-by') || {}).value || '';
+        if (ctx.on && ctx.on.manual) ctx.on.manual(payload);
+      }
+      dlg.remove();
+      render(el, ctx);
+    });
+  }
+
+  function mount(el, ctx) {
+    ctx = ctx || {};
+    if (!ctx.catalog) throw new Error('InspScreen: لازم كتالوج');
+    render(el, ctx);
+    return {
+      refresh: function (patch) { if (patch) { for (var k in patch) ctx[k] = patch[k]; } render(el, ctx); },
+      getRun: function () { return E.run({ catalog: ctx.catalog, checklistId: ctx.checklistId, data: ctx.data, now: ctx.now }); }
+    };
+  }
+
+  root.InspScreen = { mount: mount, render: render, esc: esc, pctTxt: pctTxt };
+})(typeof window !== 'undefined' ? window : globalThis);
