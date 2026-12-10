@@ -8668,15 +8668,21 @@ function impLib(which) {
 }
 /* تطبيع الحروف العربية المركبة اللي بتطلع من ملفات PDF */
 function impArabicFix(s) {
-  const order = [0x0621,0x0622,0x0623,0x0624,0x0625,0x0626,0x0627,0x0628,0x0629,0x062A,0x062B,0x062C,0x062D,0x062E,0x062F,0x0630,0x0631,0x0632,0x0633,0x0634,0x0635,0x0636,0x0637,0x0638,0x0639,0x063A,0x0641,0x0642,0x0643,0x0644,0x0645,0x0646,0x0647,0x0648,0x0649,0x064A];
-  return String(s || '').replace(/[\uFB50-\uFBFF\uFE70-\uFEFF]/g, function (ch) {
+  let t = String(s || '');
+  try { t = t.normalize('NFKC'); } catch (e) {}
+  return t.replace(/[\uFE70-\uFEFF]/g, function (ch) {
+    const order = [0x0621,0x0622,0x0623,0x0624,0x0625,0x0626,0x0627,0x0628,0x0629,0x062A,0x062B,0x062C,0x062D,0x062E,0x062F,0x0630,0x0631,0x0632,0x0633,0x0634,0x0635,0x0636,0x0637,0x0638,0x0639,0x063A,0x0641,0x0642,0x0643,0x0644,0x0645,0x0646,0x0647,0x0648,0x0649,0x064A];
     const c = ch.codePointAt(0);
-    if (c >= 0xFE80 && c <= 0xFEFC) {
-      const idx = Math.min(order.length - 1, Math.floor((c - 0xFE80) / 4));
-      return String.fromCharCode(order[idx]);
-    }
+    if (c >= 0xFE80 && c <= 0xFEFC) return String.fromCharCode(order[Math.min(order.length - 1, Math.floor((c - 0xFE80) / 4))]);
     return ch;
   }).replace(/\u0640/g, '');
+}
+/* تقدير سريع لجودة النص العربي: نسبة الحروف السليمة — بيكشف النص المقطّع */
+function impArQuality(s) {
+  const letters = String(s || '').match(/[\u0621-\u064A\uFE70-\uFEFF]/g) || [];
+  if (!letters.length) return 0;
+  const good = letters.filter(function (c) { const n = c.codePointAt(0); return n >= 0x0621 && n <= 0x064A; }).length;
+  return good / letters.length;
 }
 function impTextToRows(text) {
   const lines = String(text || '').replace(/\r/g, '').split('\n').map(function (l) { return l.replace(/[ \t]+$/, ''); }).filter(function (l) { return l.trim(); });
@@ -8734,21 +8740,56 @@ async function impRead(file) {
       Object.keys(byY).sort(function (a, b) { return b - a; }).forEach(function (y) {
         const parts = byY[y].sort(function (a, b) { return b.x - a.x; });
         const cells = [];
-        let cur = '', prevX = null;
+        let cur = '', edge = null, curGap = null;
         parts.forEach(function (pp) {
           const s = String(pp.s || '');
-          if (prevX != null && (prevX - pp.x) > 9) { cells.push(cur); cur = ''; }
+          const w = (pp.width || 0);
+          const gp = (edge == null) ? null : (edge - (pp.x + w));
+          if (gp != null && gp > 12) { cells.push({ t: cur, g: curGap }); cur = ''; edge = null; curGap = gp; }
           cur += s;
-          prevX = pp.x;
+          const ne = pp.x + w;
+          edge = (edge == null) ? ne : Math.min(edge, ne);
         });
-        if (cur.trim()) cells.push(cur);
-        const clean = cells.map(function (c) { return c.replace(/\s+/g, ' ').trim(); }).filter(function (c) { return c !== ''; });
+        if (cur.trim()) cells.push({ t: cur, g: curGap });
+        const joined = [];
+        cells.forEach(function (c) {
+          const last = joined[joined.length - 1];
+          if (last && c.g != null && c.g <= 16 && c.t.length <= 3 && !/\s/.test(c.t)) last.t += c.t;
+          else joined.push({ t: c.t, g: c.g });
+        });
+        const clean = joined.map(function (c) { return impArabicFix(c.t).replace(/\s+/g, ' ').trim(); }).filter(function (c) { return c !== ''; });
         if (clean.length) lines.push(clean.join('\t'));
       });
     }
-    const raw = impArabicFix(lines.join('\n'));
-    if (!raw.trim()) throw new Error('الـPDF ده غالبًا صورة ممسوحة (مفيش نص جواه). الصق الجدول في الخانة اللي تحت.');
-    return { textOnly: true, text: raw };
+    const rawTxt = impArabicFix(lines.join('\n'));
+    const badArabic = !rawTxt.trim() || impArQuality(rawTxt) < 0.85;
+    if (badArabic) {
+      try {
+        await impLib('tess');
+        const worker = await window.Tesseract.createWorker('ara', 1, {
+          workerPath: 'qms-vendor-tessworker.js', corePath: 'qms-vendor-tesscore.js', langPath: './', cacheMethod: 'none', gzip: true
+        });
+        let ocr = '';
+        try {
+          const maxp = Math.min(doc.numPages, 6);
+          for (let p = 1; p <= maxp; p++) {
+            const page = await doc.getPage(p);
+            const vp = page.getViewport({ scale: 2.5 });
+            const cv = document.createElement('canvas');
+            cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+            const cx = cv.getContext('2d');
+            cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+            await page.render({ canvasContext: cx, viewport: vp }).promise;
+            const r = await worker.recognize(cv.toDataURL('image/png'));
+            ocr += ((r && r.data && r.data.text) || '') + '\n';
+          }
+        } finally { try { await worker.terminate(); } catch (e) {} }
+        const ocrTxt = impArabicFix(ocr);
+        if (ocrTxt.trim()) return { textOnly: true, text: ocrTxt, ocr: true };
+      } catch (e) {}
+    }
+    if (!rawTxt.trim()) throw new Error('الـPDF ده غالبًا صورة ممسوحة ومقدرتش أقرا منه نص. الصق الجدول في الخانة اللي تحت.');
+    return { textOnly: true, text: rawTxt };
   }
   if (/\.(png|jpg|jpeg|webp)$/.test(nm)) {
     await impLib('tess');
