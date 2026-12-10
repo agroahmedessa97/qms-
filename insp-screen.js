@@ -241,23 +241,49 @@
     return html;
   }
 
-  function cmpHTML(run, ctx) {
-    var snaps = (ctx.snapshots || []).slice().sort(function (a, b) { return new Date(a.at) - new Date(b.at); });
-    if (!snaps.length) return '';
-    var last = snaps[snaps.length - 1];
-    var cur = E.snapshot(run);
-    var cmp = E.compare(last, cur);
-    if (!cmp) return '';
-    return '<div class="insp-card"><h3>مقارنة بآخر لقطة (' + esc(new Date(last.at).toLocaleDateString('ar-EG')) + ')</h3>' +
-      '<div class="insp-cmp">' +
-        '<div><b class="' + (cmp.delta > 0 ? 'insp-up' : cmp.delta < 0 ? 'insp-down' : '') + '">' +
-          (cmp.delta === null ? '—' : (cmp.delta > 0 ? '+' : '') + cmp.delta + ' نقطة') + '</b>الفرق</div>' +
-        '<div><b class="insp-up">' + cmp.improved.length + '</b>بند اتحسن</div>' +
-        '<div><b class="insp-down">' + cmp.regressed.length + '</b>بند اتراجع</div>' +
-        '<div><b>' + (cmp.verdict.from === 'pass' ? 'مطابق' : cmp.verdict.from === 'fail' ? 'غير مطابق' : '—') + ' → ' +
-          (cmp.verdict.to === 'pass' ? 'مطابق' : cmp.verdict.to === 'fail' ? 'غير مطابق' : '—') + '</b>الحكم</div>' +
-      '</div>' +
-      (cmp.regressed.length ? '<div class="insp-note insp-down">اتراجع: بنود ' + cmp.regressed.map(function (x) { return x.no; }).join('، ') + '</div>' : '') +
+  /* تاريخ الرقم: قائمة بتواريخ، والرقم جنب كل تاريخ، وأكبر تغيير حصل قبله.
+     من غير رسم بياني — اللي بيسأل «الرقم كان كام الشهر اللي فات وليه اتغير» بيلاقي الجواب هنا. */
+  function histHTML(run, ctx) {
+    var snaps = ctx.snapshots || [];
+    var rows = E.historyFor(snaps, run.checklistId, run);
+    var head = '<div class="insp-card"><h3>تاريخ الرقم</h3>';
+    if (!rows.length || (rows.length === 1 && rows[0].live && !snaps.length)) {
+      return head + '<div class="insp-empty">مفيش تاريخ لسه. الرقم بيتسجل مرة كل يوم أول ما الشاشة تتفتح، وأي وقت تحب تسجله بضغطة اضغط «حفظ لقطة».</div></div>';
+    }
+    var num = function (r) {
+      if (r.pct === null || r.pct === undefined) return 'لسه ما اترفعش إثبات';
+      return pctTxt(r.pct);
+    };
+    var verdict = function (r) {
+      if (r.pct === null || r.pct === undefined) return 'لسه ما بدأتش';
+      return r.verdict === 'pass' ? 'مطابق' : r.verdict === 'fail' ? 'غير مطابق' : 'غير مكتمل';
+    };
+    var change = function (r) {
+      if (r.delta === null) return '<span class="insp-sub">أول قياس</span>';
+      var cls = r.delta > 0 ? 'insp-up' : r.delta < 0 ? 'insp-down' : '';
+      var head = '<b class="' + cls + '">' + (r.delta > 0 ? '+' : '') + r.delta + ' نقطة</b>';
+      var b = r.biggest, why = 'الرقم زي ما هو';
+      if (b && b.kind === 'class') why = 'أكتر حاجة اتحركت: ' + b.label + ' ' + (b.points > 0 ? '+' : '') + b.points + ' نقطة';
+      else if (b && b.kind === 'items') {
+        var parts = [];
+        if (b.improved) parts.push(b.improved + ' بند اتحسن');
+        if (b.regressed) parts.push(b.regressed + ' بند اتراجع');
+        why = parts.join(' · ') || why;
+      }
+      return '<div>' + head + '</div><div class="insp-sub">' + esc(why) + '</div>';
+    };
+    var body = rows.map(function (r) {
+      var day = new Date(r.at).toLocaleDateString('ar-EG');
+      return '<tr>' +
+        '<td data-l="اليوم">' + esc(day) + (r.live ? ' <span class="insp-sub">(النهارده)</span>' : '') + '</td>' +
+        '<td data-l="الرقم">' + esc(num(r)) + '</td>' +
+        '<td data-l="الحكم">' + esc(verdict(r)) + '</td>' +
+        '<td data-l="أكبر تغيير">' + change(r) + '</td></tr>';
+    }).join('');
+    return head +
+      '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>اليوم</th><th>الرقم</th><th>الحكم</th><th>أكبر تغيير</th></tr></thead><tbody>' +
+      body + '</tbody></table></div>' +
+      '<div class="insp-note">التاريخ محفوظ على الجهاز ده. اللقطات بتتحفظ مرة كل يوم وبضغطة «حفظ لقطة»، والقياس النهارده هو الرقم اللي فوق.</div>' +
       '</div>';
   }
 
@@ -299,7 +325,7 @@
             'افتح الشاشة والنت شغال عشان يترفع — لحد ما يترفع، الإثبات موجود هنا بس ومش باين لحد تاني.' +
             '</div>' : '') +
         heroHTML(run, checklist, ctx) +
-        cmpHTML(run, ctx) +
+        histHTML(run, ctx) +
         '<div class="insp-grid">' + classesHTML(run, checklist) + ownerHTML(run, ctx) + '</div>' +
         sectionHTML(run, checklist) +
         '<div class="insp-card"><h3>الناقص — الحرج الأول، ومين مسؤول، وإزاي يتقفل</h3>' +

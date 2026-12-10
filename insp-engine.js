@@ -509,6 +509,57 @@
     };
   }
 
+  function dayKey(t) {
+    var d = new Date(t);
+    if (isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+
+  /* أكبر سبب واحد لتغيّر الرقم بين قياسين: الفئة اللي اتحركت أكتر،
+     ولو مفيش فئة اتحركت، عدد البنود اللي اتحسنت أو اتراجعت. */
+  function biggestMove(prev, cur, labels) {
+    var best = null;
+    Object.keys(cur.classes || {}).forEach(function (c) {
+      var a = (prev.classes || {})[c], b = cur.classes[c];
+      if (a === null || a === undefined || b === null || b === undefined) return;
+      var d = round1(b - a);
+      if (!best || Math.abs(d) > Math.abs(best.points)) best = { kind: 'class', cls: c, label: labels[c] || c, points: d };
+    });
+    if (best && Math.abs(best.points) >= 0.5) return best;
+    var cmp = compare(prev.snap, cur.snap);
+    if (!cmp) return null;
+    if (cmp.improved.length || cmp.regressed.length) {
+      return { kind: 'items', improved: cmp.improved.length, regressed: cmp.regressed.length };
+    }
+    return null;
+  }
+
+  /* تاريخ الرقم: صف لكل قياس، والرقم والفرق وأكبر تغيير جنبه.
+     قائمة بتواريخ — مش رسم بياني لمجرد الرسم. */
+  function historyFor(snaps, checklistId, curRun) {
+    var rows = (snaps || []).filter(function (s) { return s && s.checklistId === checklistId; })
+      .sort(function (a, b) { return new Date(a.at) - new Date(b.at); })
+      .map(function (s) {
+        return { at: s.at, pct: (s.overall === undefined ? null : s.overall), verdict: s.verdict, classes: s.classes || {}, snap: s };
+      });
+    var cur = curRun ? snapshot(curRun) : null;
+    if (cur) {
+      var lastKey = rows.length ? dayKey(rows[rows.length - 1].at) : null;
+      if (lastKey !== dayKey(cur.at)) {
+        rows.push({ at: cur.at, pct: cur.overall, verdict: cur.verdict, classes: cur.classes || {}, snap: cur, live: true });
+      }
+    }
+    var labels = {};
+    ((curRun && curRun.classes) || []).forEach(function (c) { labels[c.cls] = c.label || c.cls; });
+    rows.forEach(function (r, i) {
+      if (!i) { r.delta = null; r.biggest = null; return; }
+      var prev = rows[i - 1];
+      r.delta = (r.pct !== null && r.pct !== undefined && prev.pct !== null && prev.pct !== undefined) ? round1(r.pct - prev.pct) : null;
+      r.biggest = biggestMove(prev, r, labels);
+    });
+    return rows.reverse();
+  }
+
   function rankState(s) {
     return s === STATE.COVERED ? 3 : s === STATE.PARTIAL ? 2 : s === STATE.MISSING ? 1 : 0;
   }
@@ -585,7 +636,7 @@
 
   return {
     VERSION: VERSION, STATE: STATE, STATE_LABEL: STATE_LABEL, CLS_LABEL: CLS_LABEL,
-    run: run, summary: summary, snapshot: snapshot, compare: compare,
+    run: run, summary: summary, snapshot: snapshot, compare: compare, historyFor: historyFor,
     evalItem: evalItem, evalBinding: evalBinding, windowFor: windowFor,
     qmsAdapter: qmsAdapter, findChecklist: findChecklist, fmtDate: fmtDate,
     caveatText: caveatText, rollup: rollup, explain: explain

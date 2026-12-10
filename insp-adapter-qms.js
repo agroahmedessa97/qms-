@@ -346,13 +346,41 @@
     safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
   }
 
+  function snapDay(t) { var d = new Date(t); return isNaN(d.getTime()) ? '' : d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+
   function saveSnapshot(snap) {
     var key = (root.PFX || '') + 'insp:runs';
     var all = [];
     try { all = JSON.parse(root.localStorage.getItem(key) || '[]'); } catch (e) { all = []; }
+    /* لقطة واحدة لكل قائمة في اليوم — الضغط مرتين مش بيعمل تاريخ مكرر */
+    if (snap && snap.checklistId) {
+      all = all.filter(function (s) { return !(s && s.checklistId === snap.checklistId && snapDay(s.at) === snapDay(snap.at)); });
+    }
     all.push(snap);
-    if (all.length > 60) all = all.slice(-60);
+    if (all.length > 180) all = all.slice(-180);
     safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+  }
+
+  /* الرقم بيتسجل لوحده مرة كل يوم لكل قائمة، عشان تاريخ الرقم يبقى موجود
+     من غير ما حد يفتكر يضغط «حفظ لقطة». الضغطة اليدوية بتسجل برضه. */
+  function autoSnapshot() {
+    var E = root.InspEngine;
+    if (!E || !E.run || !E.snapshot) return false;
+    var cat = catalogCurrent();
+    var today = snapDay(new Date().toISOString());
+    var done = false;
+    (cat.checklists || []).forEach(function (c) {
+      if (!c || c.active === false) return;
+      var has = snapshots().some(function (s) { return s && s.checklistId === c.id && snapDay(s.at) === today; });
+      if (has) return;
+      try {
+        var r = E.run({ catalog: cat, checklistId: c.id, data: data() });
+        if (!r.totals || !r.totals.items) return;
+        saveSnapshot(E.snapshot(r));
+        done = true;
+      } catch (e) {}
+    });
+    return done;
   }
 
   /* الاسم واللوجو: بنستخدم دوال الأبلكيشن نفسها لو موجودة (coName/coLogo)،
@@ -518,6 +546,7 @@
   /* نقطة الدخول: بتركب شاشة الجاهزية جوه صفحة insp الحالية */
   function mountApp(host, opts) {
     opts = opts || {};
+    autoSnapshot();
     var handle = root.InspScreen.mount(host, {
       catalog: catalogCurrent(),
       checklistId: opts.checklistId || 'nfsa-acc',
@@ -551,5 +580,5 @@
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, autoSnapshot: autoSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);
