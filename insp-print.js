@@ -35,9 +35,9 @@
             (function () {
               var e = ((ctx.data && ctx.data.manual) || {})[checklistId + ':' + it.no];
               if (!e || !e.file) return '';
-              var url = e.file.dataUrl || (ctx.files || {})[e.file.path];
+              var url = (ctx.files || {})[e.file.path];
               return (url ? '<br><img src="' + esc(url) + '" alt="" style="max-width:100%;max-height:110px;margin-top:4px">' : '') +
-                '<br>مرفق: ' + esc(e.file.name || '') + (url ? '' : ' (مرفق في التطبيق)');
+                '<br>مرفق: ' + esc(e.file.name || '') + (url ? '' : ' (محفوظ على السيرفر — يفتح من التطبيق)');
             })() + '</td>' +
           '<td class="nt"></td>' +
           '</tr>';
@@ -102,24 +102,43 @@
       '</body></html>';
   }
 
-  function print(ctx, checklistId) {
-    var html = docHTML(ctx, checklistId);
+  /* الطباعة: لو فيه صور إثبات، بنجهّزها الأول (data URL) وبعدين بنكتب الملف.
+     النافذة بتتفتح في نفس لمحة الزرار عشان المتصفح ما يمنعهاش، وبنكتب فيها بعدين. */
+  function print(ctx, checklistId, onDone) {
+    var done = function () { if (typeof onDone === 'function') { try { onDone(); } catch (e) {} } };
     var w = null;
     try { w = root.open('', '_blank'); } catch (e) { w = null; }
-    if (w && w.document) {
-      w.document.open(); w.document.write(html); w.document.close();
-      setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 350);
+    var write = function () {
+      var html = docHTML(ctx, checklistId);
+      if (w && w.document) {
+        w.document.open(); w.document.write(html); w.document.close();
+        setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 350);
+        done();
+        return true;
+      }
+      var f = root.document.createElement('iframe');
+      f.style.cssText = 'position:fixed;inset:0;width:0;height:0;border:0;';
+      root.document.body.appendChild(f);
+      f.onload = function () {
+        try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) {}
+        setTimeout(function () { f.remove(); }, 2000);
+      };
+      f.srcdoc = html;
+      done();
+      return true;
+    };
+    var p = (typeof ctx.filesFor === 'function') ? ctx.filesFor(checklistId) : null;
+    if (p && typeof p.then === 'function') {
+      if (w && w.document) {
+        try { w.document.write('<!doctype html><meta charset="utf-8"><p style="font-family:sans-serif;padding:24px">بجهّز الملف…</p>'); } catch (e) {}
+      }
+      p.then(function (map) {
+        if (map) { ctx.files = ctx.files || {}; for (var k in map) { if (map[k]) ctx.files[k] = map[k]; } }
+        write();
+      }).catch(function () { write(); });
       return true;
     }
-    var f = root.document.createElement('iframe');
-    f.style.cssText = 'position:fixed;inset:0;width:0;height:0;border:0;';
-    root.document.body.appendChild(f);
-    f.onload = function () {
-      try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) {}
-      setTimeout(function () { f.remove(); }, 2000);
-    };
-    f.srcdoc = html;
-    return true;
+    return write();
   }
 
   function csv(run) {

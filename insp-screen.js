@@ -17,6 +17,10 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
   function pctTxt(p) { return p === null || p === undefined ? '—' : (Math.round(p * 10) / 10) + '%'; }
+  function say(msg) {
+    if (typeof root.toast === 'function') { try { root.toast(msg, 'err'); return; } catch (e) {} }
+    try { if (typeof root.alert === 'function') root.alert(msg); } catch (e) {}
+  }
   function stLabel(s) { return (E.STATE_LABEL || {})[s] || s; }
   function clsLabel(c) { return (E.CLS_LABEL || {})[c] || c; }
 
@@ -113,19 +117,16 @@
       '<div class="insp-tblwrap"><table class="insp-tbl"><thead><tr><th>القسم</th><th>الجاهزية</th><th>جاهز من إجمالي</th><th>ناقص</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
   }
 
-  /* المرفق بيتصغّر على الجهاز وبيدخل مع صف الإثبات كـ data URL.
-     السبب: رفع الملفات على الباكِت مرفوض بسياسة RLS للحساب ده، والإثبات لازم يتحفظ
-     النهاردة. الصورة بتتصغّر لجودة كفاية للمفتش وبتتحفظ مع الصف نفسه. */
+  /* المرفق بيتصغّر على الجهاز قبل الرفع، وبعدين بيروح الباكِت وصف الإثبات بياخد المسار بس.
+     الباكِت بياخد لحد 10 م.ب، فالسقف بعد الضغط 2.5 م.ب — صورة موبايل واضحة للمفتش
+     ومن غير ما تتملّي مساحة الجهاز. */
+  var MAXW = 1600, MAXBYTES = 2500000, PDFMAX = 8000000;
   function shrinkFile(file, cb) {
-    var MAXW = 1400, LIMIT = 520000;
     if (!file) return cb(null);
+    var base = (file.name || 'photo').replace(/\.[^.]+$/, '');
     if (file.type === 'application/pdf') {
-      if (file.size > LIMIT) return cb({ error: 'ملف الـ PDF كبير (' + Math.round(file.size / 1024) + ' ك.ب). صوّر الصفحة اللي تهمك أو ارفع صورة أصغر.' });
-      var fr = new FileReader();
-      fr.onload = function () { cb({ name: file.name, type: file.type, dataUrl: String(fr.result) }); };
-      fr.onerror = function () { cb({ error: 'مش قادر أقرا الملف.' }); };
-      fr.readAsDataURL(file);
-      return;
+      if (file.size > PDFMAX) return cb({ error: 'ملف الـ PDF أكبر من 8 م.ب (' + Math.round(file.size / 1048576 * 10) / 10 + ' م.ب). صوّر الصفحة اللي تهمك أو ارفع ملف أصغر.' });
+      return cb({ name: base + '.pdf', type: 'application/pdf', blob: file });
     }
     if (file.type.indexOf('image/') !== 0) return cb({ error: 'المرفق لازم يكون صورة أو PDF.' });
     var img = new Image();
@@ -137,10 +138,25 @@
       cv.width = Math.round(w * k); cv.height = Math.round(h * k);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
       URL.revokeObjectURL(url);
-      var q = 0.72, dataUrl = cv.toDataURL('image/jpeg', q);
-      while (dataUrl.length > LIMIT && q > 0.35) { q -= 0.12; dataUrl = cv.toDataURL('image/jpeg', q); }
-      if (dataUrl.length > LIMIT) return cb({ error: 'الصورة كبيرة بعد الضغط. جرّب صورة أوضح من مسافة أقرب.' });
-      cb({ name: (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg', dataUrl: dataUrl });
+      var name = base + '.jpg';
+      var toBlob = function (q, done) {
+        if (cv.toBlob) cv.toBlob(function (b) { done(b); }, 'image/jpeg', q);
+        else {
+          try {
+            var d = cv.toDataURL('image/jpeg', q), bin = atob(d.split(',')[1]), arr = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            done(new Blob([arr], { type: 'image/jpeg' }));
+          } catch (e) { done(null); }
+        }
+      };
+      toBlob(0.82, function (b) {
+        if (!b) return cb({ error: 'مش قادر أضغط الصورة. جرّب صورة تانية.' });
+        if (b.size <= MAXBYTES) return cb({ name: name, type: 'image/jpeg', blob: b });
+        toBlob(0.6, function (b2) {
+          if (b2 && b2.size <= MAXBYTES) return cb({ name: name, type: 'image/jpeg', blob: b2 });
+          cb({ error: 'الصورة لسه كبيرة بعد الضغط. جرّب صورة أوضح من مسافة أقرب.' });
+        });
+      });
     };
     img.onerror = function () { URL.revokeObjectURL(url); cb({ error: 'مش قادر أفتح الصورة.' }); };
     img.src = url;
@@ -154,9 +170,23 @@
   }
 
   function fileBtn(f) {
-    if (!f) return '';
-    return '<button class="insp-btn sm ghost" data-act="evfile" data-path="' + esc(f.path || '') + '"' +
-      ' data-url="' + (f.dataUrl ? '1' : '') + '" title="' + esc(f.name || '') + '">عرض المرفق</button>';
+    if (!f || !f.path) return '';
+    return '<button class="insp-btn sm ghost" data-act="evfile" data-path="' + esc(f.path) + '"' +
+      ' title="' + esc(f.name || '') + '">عرض المرفق</button>';
+  }
+
+  /* مرفق فشل رفعه: لازم يتقال، مش يختفي */
+  function evErrOf(ctx, id, no) {
+    var m = (ctx.data && ctx.data.manual) || {};
+    var e = m[id + ':' + no];
+    return !!(e && e.fileError);
+  }
+
+  function evCell(ctx, id, no) {
+    var f = evFileOf(ctx, id, no);
+    if (f && f.path) return '<div style="margin-top:6px">' + fileBtn(f) + '</div>';
+    if (evErrOf(ctx, id, no)) return '<div class="insp-sub" style="margin-top:6px;color:#b42318">المرفق ما اترفعش. افتح البند وارفع الصورة تاني.</div>';
+    return '';
   }
 
   function gapHTML(it, ctx, run) {
@@ -172,7 +202,7 @@
         '<div style="margin-top:8px"><span class="insp-st ' + it.state + '">' + esc(stLabel(it.state)) + '</span></div>' +
         (ctx.canEdit ? '<div style="margin-top:8px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
           '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
-        (evFileOf(ctx, run.checklistId || ctx.checklistId, it.no) ? '<div style="margin-top:6px">' + fileBtn(evFileOf(ctx, run.checklistId || ctx.checklistId, it.no)) + '</div>' : '') +
+        evCell(ctx, run.checklistId || ctx.checklistId, it.no) +
       '</div>' +
     '</div>';
   }
@@ -200,7 +230,7 @@
           }).join('<br>') + '</div>' +
           (ctx.canEdit ? '<div style="margin-top:6px"><button class="insp-btn sm" data-act="ev" data-no="' + it.no + '">إثبات يدوي</button> ' +
             '<button class="insp-btn sm ghost" data-act="na" data-no="' + it.no + '">لا ينطبق</button></div>' : '') +
-          (evFileOf(ctx, checklist.id, it.no) ? '<div style="margin-top:6px">' + fileBtn(evFileOf(ctx, checklist.id, it.no)) + '</div>' : '') +
+          evCell(ctx, checklist.id, it.no) +
           '</div></div>';
       });
       html += '</details>';
@@ -292,8 +322,13 @@
         var act = b.getAttribute('data-act');
         if (act === 'cl') { ctx.checklistId = b.getAttribute('data-id'); render(el, ctx); return; }
         if (act === 'print') {
-          if (root.InspPrint) root.InspPrint.print(ctx, id); else root.print();
-          if (!ctx.logo) { ctx._printedNoLogo = true; render(el, ctx); }
+          if (!root.InspPrint) { root.print(); return; }
+          var afterPrint = function () { if (!ctx.logo) { ctx._printedNoLogo = true; render(el, ctx); } };
+          /* صور الإثبات بتتحوّل data URL وقت الطباعة بس (مش متخزنة على الجهاز) */
+          if (root.InspQms && root.InspQms.filesFor) {
+            ctx.filesFor = function (cid) { return root.InspQms.filesFor(cid); };
+          }
+          root.InspPrint.print(ctx, id, afterPrint);
           return;
         }
         if (act === 'snap') {
@@ -306,17 +341,13 @@
         if (act === 'csv') { if (root.InspPrint) root.InspPrint.csv(run); return; }
         if (act === 'evfile') {
           var fp = b.getAttribute('data-path');
-          if (b.getAttribute('data-url') === '1') {
-            var f = null;
-            Object.keys((ctx.data && ctx.data.manual) || {}).forEach(function (kk) {
-              var e = ctx.data.manual[kk];
-              if (e && e.file && !f && ((e.file.path && e.file.path === fp) || !e.file.path)) f = e.file;
+          if (ctx.on && ctx.on.file) { ctx.on.file(fp); return; }
+          if (root.InspQms && root.InspQms.openFile) {
+            var pr = root.InspQms.openFile(fp);
+            if (pr && pr.then) pr.then(function (u) {
+              if (!u) say('مش قادر أفتح المرفق دلوقتي. جرّب تاني والنت شغال.');
             });
-            if (f && f.dataUrl) { var w = root.open(); if (w) w.document.write('<img src="' + f.dataUrl + '" style="max-width:100%">'); }
-            return;
           }
-          if (ctx.on && ctx.on.file) ctx.on.file(fp);
-          else if (root.InspQms && root.InspQms.openFile) root.InspQms.openFile(fp);
           return;
         }
         if (act === 'ev' || act === 'na') {
@@ -372,8 +403,10 @@
               return;
             }
             payload.file = res;
-            if (ctx.on && ctx.on.manual) ctx.on.manual(payload);
-            dlg.remove(); render(el, ctx);
+            if (okBtn) okBtn.textContent = 'برفع المرفق…';
+            var done = function () { dlg.remove(); render(el, ctx); };
+            var pr = (ctx.on && ctx.on.manual) ? ctx.on.manual(payload) : null;
+            if (pr && pr.then) pr.then(done, done); else done();
           });
         }
         if (ctx.on && ctx.on.manual) ctx.on.manual(payload);

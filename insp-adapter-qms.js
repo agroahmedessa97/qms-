@@ -209,21 +209,73 @@
     }).catch(function () { return false; });
   }
 
-  /* مرفق الإثبات: بنرفعه على نفس الباكِت اللي صور التفتيش بتروح له (qms-files)
-     عن طريق دوال الأبلكيشن نفسها، وبنحفظ مساره مع صف الإثبات. العرض بيوقّع الرابط وقت الطلب. */
-  function uploadEvidenceFile(file) {
+  /* مرفق الإثبات: البايتات بتروح الباكِت (qms-files) وصف الإثبات بياخد المسار بس.
+     سياسة الرفع بتقرا تاني جزء في المسار وتطلب إنه يكون id لصف qms_records موجود،
+     فبنضمن صف الإثبات الأول وبعدين بنرفع على company/<row-id>/<file>.
+     السبب: localStorage بحجم 5 م.ب للأصل كله — أربع صور بتملاه، والصف بيضيع.
+     اللي بيتحفظ على الجهاز هو {path, name, type, size} بس، مفيش بايتات. */
+  function ensureEvidenceRecord(recKey) {
     var co = companyId();
-    if (!file || !co || typeof root.cloudPut !== 'function' || typeof root.cloudPath !== 'function') {
+    if (!co || typeof root.sbFetch !== 'function') return Promise.resolve(null);
+    var k = String(recKey || 'evidence');
+    return root.sbFetch('/rest/v1/qms_records?on_conflict=company_id,kind,rec_key&select=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: [{ company_id: co, kind: 'insp_evidence', rec_key: k, data: { at: new Date().toISOString() }, deleted: false }]
+    }).then(function (rows) {
+      var r = rows && rows[0];
+      return (r && r.id) || null;
+    }).catch(function () { return null; });
+  }
+
+  function uploadEvidenceFile(file, recKey) {
+    var co = companyId();
+    var blob = (file && (file.blob || file)) || null;
+    if (!blob || !co || typeof root.cloudPut !== 'function' || typeof root.cloudPath !== 'function') {
       return Promise.resolve(null);
     }
-    var id = 'ev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
-    var name = file.name || 'evidence';
-    var path;
-    try { path = root.cloudPath('insp-evidence', id, name); } catch (e) { return Promise.resolve(null); }
-    return Promise.resolve(root.cloudPut(path, file)).then(function (r) {
-      if (!r || !r.ok) return null;
-      return { path: path, name: name, type: file.type || '', size: file.size || 0, at: new Date().toISOString() };
+    return ensureEvidenceRecord(recKey).then(function (recId) {
+      if (!recId) return null;
+      var id = 'ev' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      var name = file.name || 'evidence.jpg';
+      var path;
+      try { path = root.cloudPath(recId, id, name); } catch (e) { return null; }
+      return Promise.resolve(root.cloudPut(path, blob)).then(function (r) {
+        if (!r || !r.ok) return null;
+        return { path: path, name: name, type: file.type || blob.type || '', size: blob.size || 0, at: new Date().toISOString() };
+      });
     }).catch(function () { return null; });
+  }
+
+  /* صورة الإثبات للطباعة: بنجهّزها data URL وقت الطباعة بس، عشان تطلع في الورقة
+     حتى لو النت قطع بعد كده. مش بتتحفظ في أي مكان. */
+  function signedDataUrl(path) {
+    var s = (typeof root.cloudSign === 'function') ? root.cloudSign(path) : '';
+    return Promise.resolve(s).then(function (u) {
+      if (!u) return '';
+      return fetch(u).then(function (r) { return r.ok ? r.blob() : null; }).then(function (b) {
+        if (!b) return '';
+        return new Promise(function (res) {
+          var fr = new FileReader();
+          fr.onload = function () { res(String(fr.result)); };
+          fr.onerror = function () { res(''); };
+          fr.readAsDataURL(b);
+        });
+      });
+    }).catch(function () { return ''; });
+  }
+
+  function filesFor(checklistId) {
+    var m = manualMap(), out = {}, jobs = [];
+    Object.keys(m).forEach(function (k) {
+      if (String(k).indexOf(String(checklistId) + ':') !== 0) return;
+      var f = m[k] && m[k].file;
+      if (f && f.path && !out.hasOwnProperty(f.path)) { out[f.path] = ''; jobs.push(f.path); }
+    });
+    if (!jobs.length) return Promise.resolve({});
+    return Promise.all(jobs.map(function (p) {
+      return signedDataUrl(p).then(function (u) { if (u) out[p] = u; });
+    })).then(function () { return out; });
   }
 
   /* فتح مرفق الإثبات: بنوقّع رابط مؤقت (ساعة) ونفتحه */
@@ -236,55 +288,44 @@
     }).catch(function () { return ''; });
   }
 
+  function clearPending(key, k) {
+    var m = manualMap();
+    if (m[k] && m[k].pending) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
+  }
+
   function saveEvidence(p) {
     var key = (root.PFX || '') + 'insp:evidence';
     var all = manualMap();
     var k = p.checklistId + ':' + p.itemNo;
-    if (p.verified) {
-      var row = { verified: true, by: p.by || '', kind: p.kind || '', note: p.note || '', at: new Date().toISOString(), pending: true };
-      if (p.file && p.file.dataUrl) {
-        /* المرفق جاهز ومضغوط من الشاشة: بيتحفظ مع الصف نفسه، فبيوصل مع السجل العام
-           وبيبان في الملف المطبوع على أي جهاز. */
-        row.file = { name: p.file.name || 'photo.jpg', type: p.file.type || 'image/jpeg', dataUrl: p.file.dataUrl, at: new Date().toISOString() };
-        all[k] = row;
-        safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
-        return pushEvidenceRow('manual', k, row).then(function (ok) {
-          if (ok) {
-            var m = manualMap();
-            if (m[k]) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
-          }
-          if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
-          return row;
-        });
-      }
-      if (p.file) {
-        /* لو حد بعت File خام، بنحاول نرفعه على الباكِت (لسه مقفول بسياسة RLS) */
-        return uploadEvidenceFile(p.file).then(function (meta) {
-          if (meta) row.file = meta; else row.fileError = true;
-          all[k] = row;
-          safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
-          return pushEvidenceRow('manual', k, row).then(function (ok) {
-            if (ok) {
-              var m = manualMap();
-              if (m[k]) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
-            }
-            if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
-            return row;
-          });
-        });
-      }
-      all[k] = row;
-      pushEvidenceRow('manual', k, all[k]).then(function (ok) {
-        if (!ok) return;
-        var m = manualMap();
-        if (m[k]) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
-      });
-    } else {
+    if (!p.verified) {
       delete all[k];
       pushEvidenceRow('manual', k, { verified: false, at: new Date().toISOString() });
+      safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
+      if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+      return Promise.resolve(null);
     }
+    var prev = all[k];
+    var row = { verified: true, by: p.by || '', kind: p.kind || '', note: p.note || '', at: new Date().toISOString(), pending: true };
+    /* لو اتعدل الوصف من غير صورة جديدة، المرفق القديم بيفضل مكانه */
+    if (!p.file && prev && prev.file && !prev.fileError) row.file = prev.file;
+    all[k] = row;
     safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
-    if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+    /* البايتات بتروح الباكِت الأول، وبعدين الصف بيتحفظ بالمسار بس */
+    var up = p.file ? uploadEvidenceFile(p.file, k) : Promise.resolve(null);
+    return Promise.resolve(up).then(function (meta) {
+      if (p.file) {
+        if (meta && meta.path) row.file = meta;
+        else row.fileError = true;
+      }
+      var m = manualMap();
+      m[k] = row;
+      safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); });
+      return pushEvidenceRow('manual', k, row).then(function (ok) {
+        if (ok) clearPending(key, k);
+        if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
+        return row;
+      });
+    });
   }
 
   function saveNA(p) {
@@ -487,8 +528,14 @@
       canEdit: true,
       on: {
         /* بعد أي إثبات أو «لا ينطبق» بنعيد حساب الشاشة على طول،
-           عشان الرقم يتحرك قدام عينه من غير ما يعمل reload. */
-        manual: function (p) { saveEvidence(p); if (handle && handle.refresh) handle.refresh({ data: data() }); },
+           عشان الرقم يتحرك قدام عينه من غير ما يعمل reload.
+           المرفق بيترفع الأول، فالشاشة بتتحدّث بعد ما الرفع يخلص. */
+        manual: function (p) {
+          var pr = saveEvidence(p);
+          var paint = function () { if (handle && handle.refresh) handle.refresh({ data: data() }); };
+          if (pr && pr.then) return pr.then(paint, paint);
+          paint();
+        },
         na: function (p) { saveNA(p); if (handle && handle.refresh) handle.refresh({ data: data() }); },
         snapshot: saveSnapshot
       }
@@ -504,5 +551,5 @@
     return handle;
   }
 
-  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
+  root.InspQms = { data: data, mountApp: mountApp, openFile: openFile, uploadEvidenceFile: uploadEvidenceFile, ensureEvidenceRecord: ensureEvidenceRecord, filesFor: filesFor, mountEditor: mountEditor, catalogCurrent: catalogCurrent, pullCatalog: pullCatalog, mergeCatalog: mergeCatalog, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
 })(typeof window !== 'undefined' ? window : globalThis);
