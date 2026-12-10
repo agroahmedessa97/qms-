@@ -118,12 +118,85 @@
     };
   }
 
+  function companyId() {
+    return (root.CLOUD && root.CLOUD.company && root.CLOUD.company.id) || null;
+  }
+
+  /* صف واحد في insp_evidence. أي فشل بيخلي الصف «مستني» (pending) وبيتبعت تاني
+     أول ما الشاشة تفتح تاني — عشان الإثبات ما يضيعش لو الشبكة قطعت. */
+  function pushEvidenceRow(kind, key, data) {
+    var co = companyId();
+    if (!co || typeof root.sbFetch !== 'function') return Promise.resolve(false);
+    var clean = {};
+    for (var k in data) { if (k !== 'pending') clean[k] = data[k]; }
+    return root.sbFetch('/rest/v1/insp_evidence?on_conflict=company_id,kind,rec_key', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: [{ company_id: co, kind: kind, rec_key: key, data: clean }]
+    }).then(function () { return true; }).catch(function () { return false; });
+  }
+
+  /* بنرفع أي حاجة لسه مستنية، وبعدين بنسحب اللي على السيرفر وندمجه مع اللي على الجهاز.
+     القاعدة: الأحدث يفوز، وأي صف مستني على الجهاز بيكسب لحد ما يتبعت. */
+  function syncEvidence() {
+    var co = companyId();
+    if (!co || typeof root.sbFetch !== 'function') return Promise.resolve(false);
+    var pending = [];
+    ['manual', 'na'].forEach(function (kind) {
+      var map = kind === 'manual' ? manualMap() : itemNotes();
+      Object.keys(map).forEach(function (k) {
+        var v = map[k];
+        if (v && v.pending) pending.push({ kind: kind, key: k, data: v });
+      });
+    });
+    var up = Promise.all(pending.map(function (p) {
+      return pushEvidenceRow(p.kind, p.key, p.data).then(function (ok) {
+        if (ok) {
+          var map = p.kind === 'manual' ? manualMap() : itemNotes();
+          delete map[p.key].pending;
+          safe(function () {
+            root.localStorage.setItem((root.PFX || '') + (p.kind === 'manual' ? 'insp:evidence' : 'insp:na'), JSON.stringify(map));
+          });
+        }
+        return ok;
+      });
+    }));
+    return up.then(function () {
+      return root.sbFetch('/rest/v1/insp_evidence?select=kind,rec_key,data&company_id=eq.' + co + '&deleted=eq.false');
+    }).then(function (rows) {
+      var man = manualMap(), na = itemNotes(), changed = false;
+      (rows || []).forEach(function (r) {
+        var tgt = r.kind === 'manual' ? man : (r.kind === 'na' ? na : null);
+        if (!tgt) return;
+        var cur = tgt[r.rec_key];
+        var t1 = cur && cur.at ? Date.parse(cur.at) : 0;
+        var t2 = r.data && r.data.at ? Date.parse(r.data.at) : 0;
+        if (cur && cur.pending) return;           /* المستني على الجهاز بيكسب */
+        if (!cur || t2 > t1) { tgt[r.rec_key] = r.data; changed = true; }
+      });
+      safe(function () {
+        root.localStorage.setItem((root.PFX || '') + 'insp:evidence', JSON.stringify(man));
+        root.localStorage.setItem((root.PFX || '') + 'insp:na', JSON.stringify(na));
+      });
+      return changed;
+    }).catch(function () { return false; });
+  }
+
   function saveEvidence(p) {
     var key = (root.PFX || '') + 'insp:evidence';
     var all = manualMap();
     var k = p.checklistId + ':' + p.itemNo;
-    if (p.verified) all[k] = { verified: true, by: p.by || '', kind: p.kind || '', note: p.note || '', at: new Date().toISOString() };
-    else delete all[k];
+    if (p.verified) {
+      all[k] = { verified: true, by: p.by || '', kind: p.kind || '', note: p.note || '', at: new Date().toISOString(), pending: true };
+      pushEvidenceRow('manual', k, all[k]).then(function (ok) {
+        if (!ok) return;
+        var m = manualMap();
+        if (m[k]) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
+      });
+    } else {
+      delete all[k];
+      pushEvidenceRow('manual', k, { verified: false, at: new Date().toISOString() });
+    }
     safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
     if (root.InspQms.onEvidence) root.InspQms.onEvidence(p);
   }
@@ -132,8 +205,17 @@
     var key = (root.PFX || '') + 'insp:na';
     var all = itemNotes();
     var k = p.checklistId + ':' + p.itemNo;
-    if (p.na) all[k] = { na: true, why: p.why || '', at: new Date().toISOString() };
-    else delete all[k];
+    if (p.na) {
+      all[k] = { na: true, why: p.why || '', at: new Date().toISOString(), pending: true };
+      pushEvidenceRow('na', k, all[k]).then(function (ok) {
+        if (!ok) return;
+        var m = itemNotes();
+        if (m[k]) { delete m[k].pending; safe(function () { root.localStorage.setItem(key, JSON.stringify(m)); }); }
+      });
+    } else {
+      delete all[k];
+      pushEvidenceRow('na', k, { na: false, at: new Date().toISOString() });
+    }
     safe(function () { root.localStorage.setItem(key, JSON.stringify(all)); });
   }
 
@@ -228,7 +310,7 @@
   /* نقطة الدخول: بتركب شاشة الجاهزية جوه صفحة insp الحالية */
   function mountApp(host, opts) {
     opts = opts || {};
-    return root.InspScreen.mount(host, {
+    var handle = root.InspScreen.mount(host, {
       catalog: catalogCurrent(),
       checklistId: opts.checklistId || 'nfsa-acc',
       company: coName(),
@@ -242,6 +324,11 @@
         snapshot: saveSnapshot
       }
     });
+    /* سحب الإثبات المحفوظ على السيرفر: لو اتكتب من جهاز تاني، يظهر هنا */
+    syncEvidence().then(function (changed) {
+      if (changed && handle && handle.refresh) handle.refresh({ data: data() });
+    });
+    return handle;
   }
 
   root.InspQms = { data: data, mountApp: mountApp, mountEditor: mountEditor, catalogCurrent: catalogCurrent, saveCatalog: saveCatalog, saveEvidence: saveEvidence, saveNA: saveNA, saveSnapshot: saveSnapshot, snapshots: snapshots, formRecords: formRecords, docRecords: docRecords };
