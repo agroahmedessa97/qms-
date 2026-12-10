@@ -4965,9 +4965,11 @@ function queuePage() {
   const d = myDept();
   const mgr = isManager();
   const allDeptsView = (CLOUD.role === 'qgm');
-  const rows = allDeptsView
+  let rows = allDeptsView
     ? allRecs().filter(function (r) { return r.assigned_dept && !r.closed; })
     : myQueue();
+  /* السجل اللي خلصت سلسلته مبيقعدش في الطابور — بيفضل في السجلات بس */
+  rows = rows.filter(function (r) { return !r.chain_done; });
   rows.sort(function (a, b) { return String(a.assigned_at || a.at || '').localeCompare(String(b.assigned_at || b.at || '')); });
   const head = '<tr><th>السجل</th><th>الإدارة المسندة</th><th>الدور</th><th>مستني من</th><th>مدة الانتظار</th><th></th></tr>';
   const body = rows.map(function (r) {
