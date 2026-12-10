@@ -1900,7 +1900,156 @@ function allForms() {
 }
 let __recsCache = null, __recsVer = 0;
 function bumpRecs() { __recsVer++; __recsCache = null; }
-function allRecs()   { if (!__recsCache || __recsCache.v !== __recsVer) { __recsCache = { v: __recsVer, a: listOf(ST.recs) }; } return __recsCache.a.slice(); }
+function isVoid(r)   { return !!(r && r.void && r.void.at); }
+function allRecsAll(){ if (!__recsCache || __recsCache.v !== __recsVer) { __recsCache = { v: __recsVer, a: listOf(ST.recs) }; } return __recsCache.a.slice(); }
+function allRecs()   { return allRecsAll().filter(function (r) { return !isVoid(r); }); }
+function recById(id) { return allRecsAll().filter(function (r) { return r && String(r.id) === String(id); })[0] || null; }
+
+/* ====== النماذج المشتركة + التوجيه + الطابور ====== */
+function formDepts(f) { const a = [(f || {}).dept].concat((f || {}).depts || []).filter(Boolean); return a.filter(function (x, i) { return a.indexOf(x) === i; }); }
+/* مين يشوف السجل: المدير والتوكيد والمشاهد بيشوفوا الكل.
+   العضو العادي بيشوف سجلات إدارته، والنماذج اللي إدارته مضافة عليها، وأي سجل مسند لإدارته. */
+function recVisibleToMe(r) {
+  if (!r) return false;
+  if (canSeeEverything()) return true;
+  const d = myDept();
+  if (!d) return false;
+  const f = formById(r.form_id) || {};
+  const owner = f.dept || r.dept || '';
+  if (owner === d) return true;
+  if (formDepts(f).indexOf(d) >= 0) return true;
+  if (r.assigned_dept === d) return true;
+  return false;
+}
+let __myDept = '';
+function myDept() { try { return (__myDept || (CLOUD.company || {}).dept || (sbSession() || {}).dept || ''); } catch (e) { return ''; } }
+async function loadMyDept() {
+  try {
+    if (!(SB_ON && sbSession() && CLOUD.company)) return '';
+    const dd = await sbFetch('/rest/v1/rpc/qms_member_depts', { method: 'POST', body: { p_company: CLOUD.company.id } }) || [];
+    const me = ((sbSession() || {}).email || '').toLowerCase();
+    const hit = dd.filter(function (x) { return String(x.email || '').toLowerCase() === me; })[0];
+    __myDept = (hit && hit.dept) || '';
+  } catch (e) {}
+  return __myDept;
+}
+function routeRules() { return allRecsAll().filter(function (r) { return r && r.kind === 'route'; }); }
+let __memP = null, __memA = [];
+function qmsMembers(force) {
+  if (force) __memP = null;
+  if (__memP) return __memP;
+  __memP = (async function () {
+    let rows = [], dm = {};
+    if (SB_ON && sbSession() && CLOUD.company) {
+      try { rows = await sbFetch('/rest/v1/rpc/qms_member_list', { method: 'POST', body: { p_company: CLOUD.company.id } }) || []; } catch (e) { rows = []; }
+      try {
+        const dd = await sbFetch('/rest/v1/rpc/qms_member_depts', { method: 'POST', body: { p_company: CLOUD.company.id } }) || [];
+        dd.forEach(function (x) { if (x && x.email) dm[String(x.email).toLowerCase()] = x.dept || ''; });
+      } catch (e) {}
+    }
+    __memA = (rows || []).map(function (m) { const mail = String(m.email || '').toLowerCase(); return { email: mail, role: m.role || '', dept: dm[mail] || m.dept || '' }; });
+    return __memA;
+  })();
+  return __memP;
+}
+function memOf(dept, role) { return __memA.filter(function (m) { return m.dept === dept && (!role || m.role === role); }); }
+function routeFor(rec) {
+  const f = formById(rec.form_id) || {};
+  const code = String(rec.code || f.code || '').trim();
+  const rules = routeRules();
+  let hit = rules.filter(function (x) { return String(x.item || '').trim() === code; })[0];
+  if (!hit && rec.item) hit = rules.filter(function (x) { return String(x.item || '').trim() === String(rec.item).trim(); })[0];
+  if (hit && hit.dept) return { dept: hit.dept, role: hit.role || '', why: 'قاعدة البند' };
+  if (f.route && f.route.dept) return { dept: f.route.dept, role: f.route.role || '', why: 'مسار النموذج' };
+  return { dept: f.dept || rec.dept || '', role: '', why: 'إدارة النموذج' };
+}
+function isDeptMgr(m) { return !!m && ['qm', 'qgm', 'qa_mgr'].indexOf(m.role) >= 0; }
+function deptMgrs(dept) { return __memA.filter(function (m) { return m.dept === dept && isDeptMgr(m); }); }
+function notifyDept(dept, rec, kind) {
+  const ppl = memOf(dept).map(function (m) { return m.email; });
+  try {
+    if (typeof qnAdd === 'function') {
+      qnAdd({ type: 'rec.assigned', key: 'ra:' + rec.id + ':' + (kind || ''), title: (kind === 'approve' ? 'بند موافقة في إدارتك: ' : 'سجل محوّل لإدارتك: ') + (rec.code || '') + (rec.no ? (' • ' + rec.no) : ''), body: (rec.title || '') + ' — ' + deptName(dept) + ' — ' + ppl.length + ' مستخدم', go: 'queue' });
+    }
+  } catch (e) {}
+  try { schedulePush(); } catch (e) {}
+  return ppl;
+}
+async function assignOnSave(rec) {
+  try { await qmsMembers(); } catch (e) {}
+  const f = formById(rec.form_id) || {};
+  const me = ((sbSession() || {}).email || '').toLowerCase();
+  const mine = __memA.filter(function (m) { return m.email === me; })[0] || null;
+  const fromDept = (mine && mine.dept) || rec.dept || f.dept || '';
+  const r0 = routeFor(rec);
+  let target = r0.dept || '', targetRole = r0.role || '', why = r0.why;
+  const step = f.mgrStep || 'none';
+  const filerIsMgr = isDeptMgr(mine);
+  const mgrs = deptMgrs(fromDept);
+  if (step === 'approve' && !filerIsMgr && target && target !== fromDept) {
+    if (!mgrs.length) {
+      why += ' — إدارة الطالب ملهاش مدير، فالسجل عدّى للهدف على طول';
+    } else {
+      rec.assigned_dept = fromDept; rec.assigned_role = ''; rec.assigned_at = rec.assigned_at || new Date().toISOString();
+      rec.appr_state = 'pending_mgr'; rec.pending_target = target; rec.pending_role = targetRole;
+      rec.route_why = why + ' — محتاج موافقة مدير ' + deptName(fromDept);
+      notifyDept(fromDept, rec, 'approve');
+      return { dept: fromDept, role: '', why: rec.route_why, stage: 'mgr', people: mgrs.map(function (m) { return m.email; }) };
+    }
+  } else if (step === 'notify' && !filerIsMgr && target && target !== fromDept) {
+    notifyDept(fromDept, rec, 'notify');
+  }
+  if (targetRole && !memOf(target, targetRole).length) { targetRole = ''; why += ' — مفيش حد بالدور ده، فالسجل واقف في طابور الإدارة'; }
+  rec.assigned_dept = target; rec.assigned_role = targetRole;
+  rec.assigned_at = rec.assigned_at || new Date().toISOString();
+  rec.route_why = why;
+  if (step === 'approve' && filerIsMgr) rec.appr_state = 'mgr_self';
+  const owner = f.dept || '';
+  if (target && target !== owner) notifyDept(target, rec, 'target');
+  return { dept: target, role: targetRole, why: why, stage: 'target' };
+}
+/* اعتماد مدير الإدارة وتحويل السجل للهدف */
+function approveToTarget(id) {
+  const r = recById(id);
+  if (!r || r.appr_state !== 'pending_mgr') return;
+  const me = ((sbSession() || {}).email || '').toLowerCase();
+  const mine = __memA.filter(function (m) { return m.email === me; })[0] || null;
+  if (!isDeptMgr(mine) || (mine.dept !== r.assigned_dept)) { toast('الاعتماد لمدير الإدارة المسندة.', 'err'); return; }
+  qmsDialog({
+    title: 'اعتماد وتحويل',
+    bodyHtml: 'السجل <b>' + esc(recLabel(r)) + '</b> هيتحوّل لـ' + esc(deptName(r.pending_target)) + ' بعد اعتمادك.',
+    ok: 'اعتمد وحوّل',
+    fields: [{ k: 'why', label: 'ملاحظة (اختياري)', type: 'text', value: '' }],
+    onOk: function (v) {
+      r.appr_state = 'approved';
+      r.appr = (r.appr || []).concat([{ by: (mine.email || ''), name: (mine.name || ''), at: new Date().toISOString(), note: String(v.why || '') }]);
+      const t = r.pending_target, tr = r.pending_role || '';
+      r.assigned_dept = t; r.assigned_role = tr; r.assigned_at = new Date().toISOString();
+      r.route_why = 'اعتماد مدير ' + deptName((mine || {}).dept) + ' ثم التحويل لـ' + deptName(t);
+      r.pending_target = ''; r.pending_role = '';
+      upsert(ST.recs, r); syEnqueue(); schedulePush();
+      try { qmsLog(r.id, 'approve-route', { to: t, by: mine.email }); } catch (e) {}
+      notifyDept(t, r, 'target');
+      toast('اتعتمد واتحوّل لـ' + deptName(t) + '.', 'ok');
+      go('queue');
+    }
+  });
+}
+function myQueue() {
+  const d = myDept();
+  if (!d) return [];
+  return allRecs().filter(function (r) { return r.assigned_dept === d && !r.closed; })
+    .sort(function (a, b) { return String(a.assigned_at || a.at || '').localeCompare(String(b.assigned_at || b.at || '')); });
+}
+function waitLabel(iso) {
+  const t = Date.parse(iso || '');
+  if (!t) return '—';
+  const h = Math.floor((Date.now() - t) / 3600000);
+  if (h < 1) return 'أقل من ساعة';
+  if (h < 24) return h + ' ساعة';
+  const d = Math.floor(h / 24);
+  return d + ' يوم' + (d === 1 ? '' : '');
+}
 function allDocs()   { return listOf(ST.docs); }
 function allDocTypes() {
   const base = DATA.docTypes.map(function (d, i) {
@@ -2607,6 +2756,7 @@ async function afterLogin() {
     setSaveState('saved');
     try { if (typeof qmsRealtime === 'function') qmsRealtime(); } catch (e) {}
     hideGate(); render(); waAfterLogin();
+    Promise.resolve(loadMyDept()).then(function () { try { render(); } catch (e) {} });
   } catch (e) {
     CLOUD.checked = true;
     setSaveState(navigator.onLine ? 'failed' : 'pending');
@@ -2969,7 +3119,9 @@ function render() {
   }
   const map = {
     home: home, docs: docsPage, doc: docEdit, forms: formsPage, form: formEdit,
-    recs: recsPage, rec: recEdit, params: paramsPage, pick: pickPage, imp: importPage, legacy: legacyPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
+    recs: recsPage,
+    queue: queuePage,
+    routes: routesPage, rec: recEdit, params: paramsPage, pick: pickPage, imp: importPage, legacy: legacyPage, notif: notifPage, log: auditPage, perf: perfPage, rels: relsPage, report: reportPage, trash: trashPage, insp: inspPage, auto: autoPage, sup: supPage, trend: trendPage, cov: covPage, labcols: labColsPage, depts: deptsPage, cats: catsPage, certs: certsPage,
     apply: applyPage, team: teamPage, set: setPage, lists: listsPage, assist: assistPage, diag: diagPage, acct: acctPage, pay: payPage
   };
   const fn = map[rt.r] || home;
@@ -3905,6 +4057,21 @@ function formEdit(q) {
         '<div><label class="fl">مين يشوفه</label><select id="fScope">' +
           DATA.scopes.map(function (s) { return '<option value="' + s.k + '"' + (s.k === f.scope ? ' selected' : '') + '>' + esc(s.n) + '</option>'; }).join('') + '</select></div>' +
       '</div>' +
+      '<div class="card" style="margin:8px 0">' +
+        '<b>إدارات تانية بتستخدم النموذج ده</b>' +
+        '<p class="mut" style="font-size:12px">النموذج ليه إدارة مالكة (فوق). أي إدارة تضيفها هنا النموذج يظهر لها ولأعضائها، والسجل بيفضل باسم الإدارة المالكة.</p>' +
+        '<div class="bar" id="fDepts" style="gap:6px;flex-wrap:wrap"></div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px;margin-top:8px">' +
+          '<div><label class="fl">المسار الافتراضي — الإدارة</label><select id="fRouteDept"><option value="">— زي الإدارة المالكة —</option>' +
+            allDepts().map(function (d) { return '<option value="' + esc(d.code) + '"' + (f.route && f.route.dept === d.code ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select></div>' +
+          '<div><label class="fl">الدور المسؤول</label><select id="fRouteRole"><option value="">— طابور الإدارة —</option>' +
+            DATA.roles.map(function (r) { return '<option value="' + esc(r.k) + '"' + (f.route && f.route.role === r.k ? ' selected' : '') + '>' + esc(r.n) + '</option>'; }).join('') + '</select></div>' +
+        '</div>' +
+        '<div style="margin-top:8px"><label class="fl">خطوة مدير الإدارة قبل التحويل</label><select id="fMgrStep">' +
+          [['none', 'مفيش — يروح للهدف على طول'], ['approve', 'موافقة المدير الأول'], ['notify', 'إشعار للمدير بس']].map(function (o) {
+            return '<option value="' + o[0] + '"' + ((f.mgrStep || 'none') === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+          }).join('') + '</select></div>' +
+      '</div>' +
       '<label class="fl">المواصفات المرتبطة</label>' +
       '<div class="bar" id="fStd" style="gap:6px">' +
         DATA.certs.map(function (c) {
@@ -3938,6 +4105,18 @@ function formEdit(q) {
       b.onclick = function () { fields.splice(+b.getAttribute('data-fdel'), 1); redrawFields(); };
     });
   };
+  let xdepts = (f.depts || []).slice();
+  const redrawX = function () {
+    const box = $('fDepts'); if (!box) return;
+    box.innerHTML = allDepts().map(function (d) {
+      const on = xdepts.indexOf(d.code) >= 0;
+      return '<button class="chip" data-dp="' + esc(d.code) + '" style="' + (on ? 'background:var(--brand-500);color:#fff;border-color:var(--brand-500)' : '') + '">' + esc(d.name) + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-dp]'), function (b) {
+      b.onclick = function () { const k = b.getAttribute('data-dp'); const i = xdepts.indexOf(k); if (i >= 0) xdepts.splice(i, 1); else xdepts.push(k); redrawX(); };
+    });
+  };
+  redrawX();
   $('fAddCol').onclick = function () { cols.push({ label: 'عمود', w: 20, type: 'text' }); redrawCols(); };
   $('fAddField').onclick = function () { fields.push({ label: 'حقل', key: 'k' + (fields.length + 1) }); redrawFields(); };
   Array.prototype.forEach.call($('fStd').querySelectorAll('button[data-std]'), function (b) {
@@ -3974,6 +4153,9 @@ function formEdit(q) {
       clause: (($('fClause') && $('fClause').value) || '').trim(),
       dept: $('fDept').value, cat: $('fCat').value, scope: $('fScope').value,
       std: std, fields: fl, cols: cl,
+      depts: xdepts.filter(function (c) { return c !== $('fDept').value; }),
+      route: { dept: ($('fRouteDept') || {}).value || '', role: ($('fRouteRole') || {}).value || '' },
+      mgrStep: ($('fMgrStep') || {}).value || 'none',
       notes: $('fNotes').value.trim(),
       sign: ($('fSign').value || '').split(/[،,]/).map(function (s) { return s.trim(); }).filter(Boolean),
       active: true, at: f.at || new Date().toISOString()
@@ -4029,24 +4211,29 @@ function initRows(f) {
   for (let i = 0; i < n; i++) a.push({});
   return a;
 }
+let RCV_VOID = false;
 function recsPage() {
   const app = $('app');
   const forms = visibleForms();
-  const recs = allRecs().filter(function (r) { const f = formById(r.form_id); return !f || canSeeForm(f); })
+  const _all = RCV_VOID ? allRecsAll().filter(function (r) { return isVoid(r); }) : allRecs();
+  const recs = _all.filter(function (r) { const f = formById(r.form_id); return (!f || canSeeForm(f)) && recVisibleToMe(r); })
     .sort(function (a, b) { return String(b.at || b.date || '').localeCompare(String(a.at || a.date || '')); });
   app.innerHTML =
     '<div class="bar">' + (forms.length ? '<button class="btn" id="newRec">سجل جديد</button>' : '') +
+      '<button class="btn s" id="togVoid">' + (RCV_VOID ? 'السجلات الشغالة' : ('السجلات الملغية (' + allRecsAll().filter(function (r) { return isVoid(r); }).length + ')')) + '</button>' +
       '<button class="btn s" onclick="go(\'home\')">رجوع</button></div>' +
-    '<h2>السجلات المعبأة</h2>' +
+    '<h2>' + (RCV_VOID ? 'السجلات الملغية' : 'السجلات المعبأة') + '</h2>' +
     (recs.length ? '<div class="card">' + recs.map(function (r) {
-      return '<div class="rowitem"><div class="grow"><b>' + esc(r.code || '') + ' — ' + esc(isEN() && (formById(r.form_id) || {}).en ? formById(r.form_id).en : (r.title || '')) + '</b>' +
-        '<div class="sub">' + esc(fmtD(r.date)) + ' • ' + esc(r.by || '') + (r.no ? (' • رقم ' + esc(r.no)) : '') + '</div></div>' +
+      return '<div class="rowitem"><div class="grow"><b>' + (isVoid(r) ? '<span style="color:var(--warn)">[ملغي] </span>' : '') + esc(r.code || '') + ' — ' + esc(isEN() && (formById(r.form_id) || {}).en ? formById(r.form_id).en : (r.title || '')) + '</b>' +
+        '<div class="sub">' + esc(fmtD(r.date)) + ' • ' + esc(r.by || '') + (r.no ? (' • رقم ' + esc(r.no)) : '') + (isVoid(r) ? (' • <span style="color:var(--warn)">السبب: ' + esc(((r.void||{}).reason) || '—') + ' — ' + esc(((r.void||{}).by) || '') + '</span>') : '') + '</div></div>' +
         '<div class="rowact">' +
           '<button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="go(\'rec?id=' + encodeURIComponent(r.id) + '\')">فتح</button>' +
           '<button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="printRec(\'' + esc(r.id) + '\')">طباعة</button>' +
           '<button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="printQrLabel(\'' + esc(r.id) + '\')">QR</button>' +
         '</div></div>';
-    }).join('') + '</div>' : '<div class="card"><p class="mut">لسه مفيش سجلات. السجلات بتتعمل من كتالوج النماذج.</p></div>');
+    }).join('') + '</div>' : '<div class="card"><p class="mut">' + (RCV_VOID ? 'مفيش سجلات ملغية.' : 'لسه مفيش سجلات. السجلات بتتعمل من كتالوج النماذج.') + '</p></div>');
+  const tv = $('togVoid');
+  if (tv) tv.onclick = function () { RCV_VOID = !RCV_VOID; recsPage(); };
   const b = $('newRec');
   if (b) b.onclick = function () {
     if (forms.length === 1) { go('rec?f=' + encodeURIComponent(forms[0].id)); return; }
@@ -4091,7 +4278,7 @@ function pickPage() {
 function recEdit(q) {
   const id = q.get('id');
   const fid = q.get('f');
-  const cur = id ? allRecs().filter(function (r) { return r.id === id; })[0] : null;
+  const cur = id ? recById(id) : null;
   const f = cur ? formById(cur.form_id) : formById(fid);
   if (!f) {
     if (cur) {
@@ -4107,6 +4294,7 @@ function recEdit(q) {
     return;
   }
   if (!canSeeForm(f)) { $('app').innerHTML = '<div class="warn">مش من صلاحياتك تشوف النموذج ده.</div>'; return; }
+  if (cur && !recVisibleToMe(cur)) { $('app').innerHTML = '<div class="warn"><b>السجل ده مش بتاع إدارتك.</b> السجل محفوظ في الشركة، بس مش مسند لإدارتك ولا للنموذج اللي إدارتك مشتركة فيه.</div><div class="bar"><button class="btn s" onclick="go(\'recs\')">رجوع للسجلات</button></div>'; return; }
   const r = cur || {
     id: '', form_id: f.id, code: f.code, title: f.title, rev: f.rev, dept: f.dept,
     no: '', date: todayISO(), by: (sbSession() || {}).email || '',
@@ -4127,10 +4315,14 @@ function recEdit(q) {
       (cur ? '<button class="btn s" onclick="printRec(\'' + esc(cur.id) + '\')">طباعة</button>' : '') +
       (cur ? '<button class="btn s" onclick="printQrLabel(\'' + esc(cur.id) + '\')">كود QR</button>' : '') +
       (cur ? '<button class="btn s" onclick="go(\'assist?rec=' + encodeURIComponent(cur.id) + '\')">تحليل البند</button>' : '') +
-      (cur && !cur.closed && !isRO() ? '<button class="btn s" onclick="recClose(\'' + esc(cur.id) + '\')">قفل السجل</button>' : '') +
-      (cur && (cur.closed || cur.locked) && !isRO() ? '<button class="btn s" onclick="recReopen(\'' + esc(cur.id) + '\')">إعادة فتح</button>' : '') +
-      (cur && !cur.closed && !cur.locked && !isRO() ? '<button class="btn s" style="border-color:var(--bad);color:var(--bad)" onclick="delRec(\'' + esc(cur.id) + '\')">حذف</button>' : '') + '</div>' +
+      (cur && !isVoid(cur) && !cur.closed && !isRO() ? '<button class="btn s" onclick="recClose(\'' + esc(cur.id) + '\')">قفل السجل</button>' : '') +
+      (cur && !isVoid(cur) && (cur.closed || cur.locked) && !isRO() ? '<button class="btn s" onclick="recReopen(\'' + esc(cur.id) + '\')">إعادة فتح</button>' : '') +
+      (cur && !isVoid(cur) && !cur.closed && !cur.locked && !isRO() ? '<button class="btn s" style="border-color:var(--bad);color:var(--bad)" onclick="delRec(\'' + esc(cur.id) + '\')">حذف</button>' : '') +
+      (cur && !isVoid(cur) && !isRO() ? '<button class="btn s" style="border-color:var(--warn);color:var(--warn)" onclick="recVoid(\'' + esc(cur.id) + '\')">إلغاء السجل</button>' : '') +
+      (cur && cur.appr_state === 'pending_mgr' && !isRO() ? '<button class="btn s" onclick="approveToTarget(\'' + esc(cur.id) + '\')">اعتماد وتحويل</button>' : '') + '</div>' +
     '<h2>' + esc(f.code) + ' — ' + esc(fTitle(f)) + '</h2>' +
+    voidBanner(cur) +
+    apprBanner(cur) +
     '<div class="card" id="missCard"></div>' +
     '<p class="mut">إصدار ' + esc(f.rev || '00') + ' • ' + esc(deptName(f.dept)) + ' • ' + esc(catName(f.cat)) + ' ' + scopePill(f.scope) + '</p>' +
     '<div class="card">' +
@@ -4300,15 +4492,24 @@ function recEdit(q) {
   };
   $('rSave').onclick = function () {
     if (isRO()) { toast('دورك للقراءة فقط — مش مسموح بالتعديل.', 'err'); return; }
+    if (isVoid(r)) { toast('السجل ده «ملغي» — مش بيتعدّل. اعمل سجل جديد لو محتاج.', 'err'); return; }
     const rec = collect();
     upsert(ST.recs, rec);
-    toast('السجل اتحفظ.', 'ok');
-    afterSave(rec, function () { go('recs'); });
+    Promise.resolve(assignOnSave(rec)).then(function (rt) {
+      upsert(ST.recs, rec);
+      const own = (formById(rec.form_id) || {}).dept || '';
+      toast('السجل اتحفظ.' + (rt && rt.dept && rt.dept !== own ? (' اتحوّل لـ' + deptName(rt.dept) + (rt.role ? (' — ' + rt.role) : ' — طابور الإدارة') + '.') : ''), 'ok');
+      afterSave(rec, function () { go('recs'); });
+    }, function () {
+      toast('السجل اتحفظ.', 'ok');
+      afterSave(rec, function () { go('recs'); });
+    });
   };
   $('rSavePrint').onclick = function () {
+    if (isVoid(r)) { toast('السجل ده «ملغي» — مش بيتعدّل.', 'err'); return; }
     const rec = collect();
     upsert(ST.recs, rec);
-    printRec(rec.id);
+    Promise.resolve(assignOnSave(rec)).then(function () { upsert(ST.recs, rec); printRec(rec.id); }, function () { printRec(rec.id); });
   };
   voiceMount(r.id || '', vlist);
   missWire(f, cols);
@@ -4428,7 +4629,8 @@ async function voicePlay(v) {
 let _draft = null;
 
 function delRec(id) {
-  const _r = allRecs().filter(function (r) { return r.id === id; })[0];
+  const _r = recById(id);
+  if (isVoid(_r)) { qmsDialog({ title: 'مش هيتحذف — السجل ملغي', bodyHtml: 'السجل <b>' + esc(recLabel(_r)) + '</b> ملغي، ومحفوظ كسجل تاريخي بسبب الإلغاء واسم من ألغاه. الحذف بيمسح الدليل.', ok: 'تمام' }); return; }
   /* السجل المعتمد والمقفول مبيتحذفش: الحذف كان بيتم على الجهاز وبيسيب الصف على السيرفر */
   const _wasSealed = _r && (((_r.reopen || []).length > 0) || ((_r.sigs || []).length > 0) || !!(_r.sig));
   const _sealed = _r && (_r.locked || _r.closed || String(_r.status || '') === 'approved' || String(_r.status || '') === 'closed' || _wasSealed);
@@ -4449,7 +4651,7 @@ function delRec(id) {
 }
 function delRecDo(id) {
   let _gone = null;
-  try { _gone = allRecs().filter(function (r) { return r.id === id; })[0] || null; } catch (e) {}
+  try { _gone = recById(id) || null; } catch (e) {}
   if (_gone && (_gone.locked || _gone.closed || String(_gone.status || '') === 'approved' || String(_gone.status || '') === 'closed' || ((_gone.reopen || []).length > 0) || ((_gone.sigs || []).length > 0) || !!_gone.sig)) { toast('السجل ده كان معتمد أو مقفول — مش هيتحذف.', 'err'); return; }
   try {
     if (_gone && Array.isArray(_gone.attachments) && _gone.attachments.length && typeof cloudDel === 'function') {
@@ -4536,6 +4738,73 @@ function deptRestoreAll() {
     sheetClose(); toast('كل الإدارات رجعت لنطاق الجودة.', 'ok'); render();
   };
 }
+/* ================= الطابور: شغل مستني على إدارة ================= */
+function queuePage() {
+  const app = $('app');
+  const d = myDept();
+  const mgr = isManager();
+  const rows = mgr
+    ? allRecs().filter(function (r) { return r.assigned_dept && !r.closed; })
+    : myQueue();
+  rows.sort(function (a, b) { return String(a.assigned_at || a.at || '').localeCompare(String(b.assigned_at || b.at || '')); });
+  const head = '<tr><th>السجل</th><th>الإدارة المسندة</th><th>الدور</th><th>مستني من</th><th>مدة الانتظار</th><th></th></tr>';
+  const body = rows.map(function (r) {
+    const mine = d && r.assigned_dept === d;
+    return '<tr' + (mine ? ' style="background:#fffdf5"' : '') + '>' +
+      '<td><b dir="ltr">' + esc(r.code || '') + '</b>' + (r.no ? (' • ' + esc(r.no)) : '') + '<div class="sub">' + esc(r.title || '') + '</div></td>' +
+      '<td>' + esc(deptName(r.assigned_dept)) + '</td>' +
+      '<td>' + (r.appr_state === 'pending_mgr' ? '<b style="color:var(--brand-600)">بند موافقة</b>' : (r.assigned_role ? esc(r.assigned_role) : '<span class="mut">طابور الإدارة</span>')) + '</td>' +
+      '<td>' + esc(fmtD(String(r.assigned_at || r.at || '').slice(0, 10))) + '</td>' +
+      '<td><b style="color:' + (waitLabel(r.assigned_at).indexOf('يوم') >= 0 ? 'var(--bad)' : 'var(--n-700)') + '">' + esc(waitLabel(r.assigned_at)) + '</b></td>' +
+      '<td><button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="go(\'rec?id=' + encodeURIComponent(r.id) + '\')">فتح</button>' +
+        (mine && !isRO() && r.appr_state === 'pending_mgr' ? ' <button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="approveToTarget(\'' + esc(r.id) + '\')">اعتماد وتحويل</button>' : '') +
+        (mine && !isRO() && r.appr_state !== 'pending_mgr' ? ' <button class="btn s" style="min-height:32px;padding:2px 10px;font-size:12px" onclick="recClose(\'' + esc(r.id) + '\')">استلام وإغلاق</button>' : '') + '</td></tr>';
+  }).join('');
+  app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'home\')">رجوع</button>' +
+      (mgr ? '<button class="btn s" onclick="go(\'routes\')">مسارات البند والإدارة</button>' : '') + '</div>' +
+    '<h2>الطابور</h2>' +
+    '<p class="mut">' + (mgr ? ('كل الإدارات — ' + rows.length + ' سجل مستني.') : (d ? ('إدارتك: ' + esc(deptName(d)) + ' — ' + rows.length + ' سجل مستني.') : 'مفيش إدارة مسجلة على حسابك، فمفيش طابور.')) + '</p>' +
+    (rows.length ? '<div class="card" style="overflow:auto"><table class="frm2">' + head + body + '</table></div>'
+      : '<div class="card"><p class="mut">مفيش حاجة مستنية.</p></div>');
+}
+
+/* ================= مسارات البند والإدارة (بيانات يعدّلها المستخدم) ================= */
+function routesPage() {
+  if (!isManager()) { $('app').innerHTML = '<div class="warn">المسارات لمدير الجودة.</div>'; return; }
+  const app = $('app');
+  const rules = routeRules().sort(function (a, b) { return String(a.item || '').localeCompare(String(b.item || '')); });
+  const roleOpts = DATA.roles.map(function (r) { return '<option value="' + esc(r.k) + '">' + esc(r.n) + '</option>'; }).join('');
+  const deptOpts = allDepts().map(function (d) { return '<option value="' + esc(d.code) + '">' + esc(d.name) + '</option>'; }).join('');
+  app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'queue\')">الطابور</button><button class="btn s" onclick="go(\'home\')">رجوع</button></div>' +
+    '<h2>مسارات البند والإدارة</h2>' +
+    '<div class="card"><p class="mut">القاعدة بتحكم: البند ده لما يتسجل، يروح لإدارة إيه وبمسؤول إيه. الأولوية: قاعدة البند ← المسار الافتراضي على النموذج ← الإدارة المالكة. لو مفيش حد بالدور المطلوب، الطلب يقف في طابور الإدارة والإشعار يروح لكل أعضائها.</p>' +
+      (rules.length ? '<table class="frm2"><thead><tr><th>البند / كود النموذج</th><th>الإدارة</th><th>الدور</th><th></th></tr></thead><tbody>' +
+        rules.map(function (r) {
+          return '<tr><td dir="ltr">' + esc(r.item || '') + '</td><td>' + esc(deptName(r.dept)) + '</td><td>' + (r.role ? esc(r.role) : '<span class="mut">طابور الإدارة</span>') + '</td>' +
+            '<td><button class="btn s" style="min-height:30px;padding:2px 10px;font-size:12px;border-color:var(--bad);color:var(--bad)" data-rdel="' + esc(r.id) + '">حذف</button></td></tr>';
+        }).join('') + '</tbody></table>' : '<p class="mut">مفيش قواعد. من غير قاعدة، التوجيه بيمشي على مسار النموذج أو إدارته المالكة.</p>') +
+    '</div>' +
+    '<div class="card"><b>قاعدة جديدة</b>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 8px;margin-top:6px">' +
+        '<div><label class="fl">البند أو كود النموذج</label><input type="text" id="rtItem" dir="ltr" placeholder="QA-F012 أو PR-BREAK"></div>' +
+        '<div><label class="fl">الإدارة</label><select id="rtDept">' + deptOpts + '</select></div>' +
+        '<div><label class="fl">الدور</label><select id="rtRole"><option value="">— طابور الإدارة —</option>' + roleOpts + '</select></div>' +
+      '</div><div class="bar"><button class="btn" id="rtAdd">أضف قاعدة</button></div><p id="rtMsg" class="mut"></p></div>';
+  $('rtAdd').onclick = function () {
+    const item = ($('rtItem').value || '').trim().toUpperCase();
+    const dept = $('rtDept').value, role = $('rtRole').value;
+    if (!item) { $('rtMsg').textContent = 'اكتب البند أو كود النموذج.'; return; }
+    if (!dept) { $('rtMsg').textContent = 'اختار الإدارة.'; return; }
+    const dup = routeRules().filter(function (x) { return String(x.item || '').toUpperCase() === item; })[0];
+    if (dup) { $('rtMsg').textContent = 'فيه قاعدة للبند ده بالفعل — امسحها الأول.'; return; }
+    upsert(ST.recs, { id: uid('rt'), kind: 'route', item: item, dept: dept, role: role, at: new Date().toISOString() });
+    syEnqueue(); routesPage();
+  };
+  Array.prototype.forEach.call(app.querySelectorAll('button[data-rdel]'), function (b) {
+    b.onclick = function () { removeFrom(ST.recs, b.getAttribute('data-rdel')); syEnqueueTomb(ST.recs, b.getAttribute('data-rdel')); routesPage(); };
+  });
+}
+
 function deptsPage() {
   if (!isManager()) { document.getElementById('app').innerHTML = '<div class="warn">نطاق الجودة لمدير الجودة.</div>'; return; }
   const app = document.getElementById('app');
@@ -4600,7 +4869,8 @@ function deptsPage() {
     const code = (document.getElementById('dpCode').value || '').trim().toUpperCase();
     const name = (document.getElementById('dpName').value || '').trim();
     if (!code || !name) { document.getElementById('dpMsg').textContent = 'الكود والاسم مطلوبين.'; return; }
-    if (list.some(function (d) { return d.code === code; })) { document.getElementById('dpMsg').textContent = 'الكود مستخدم.'; return; }
+    if (list.some(function (d) { return d.code === code; })) { document.getElementById('dpMsg').textContent = 'الكود مستخدم بالفعل في إدارة تانية.'; return; }
+    if (list.some(function (d) { return String(d.name || '').trim() === name; })) { document.getElementById('dpMsg').textContent = 'الاسم ده موجود بالفعل في إدارة تانية — اختار اسم مختلف.'; return; }
     upsert(ST.depts, { id: uid('dp'), code: code, name: name, sort: list.length, active: true, inScope: true });
     render();
   };
@@ -4619,7 +4889,9 @@ function deptsPage() {
       const d = allDepts().filter(function (x) { return x.id === id; })[0];
       if (!d) return;
       qAskText('اسم الإدارة', d.name, function (nm) {
-        d.name = String(nm || '').trim() || d.name;
+        const want = String(nm || '').trim();
+        if (want && allDepts().some(function (x) { return x.id !== d.id && String(x.name || '').trim() === want; })) { toast('الاسم ده موجود بالفعل في إدارة تانية.', 'err'); return; }
+        d.name = want || d.name;
         upsert(ST.depts, d); render();
       }, { title: 'إعادة تسمية إدارة', label: 'الاسم', ok: 'حفظ' });
     };
@@ -5806,11 +6078,51 @@ function recSnapView(rec){
     '<div class="bar"><button class="btn" id="snapPr">طباعة السجل</button><button class="btn s" onclick="go(\'recs\')">رجوع للسجلات المعبأة</button></div>';
 }
 
+/* ================= إلغاء السجل: «ملغي» ================= */
+function recVoid(id){
+  const r = recById(id);
+  if (!r || isVoid(r)) return;
+  const me = (sbSession()||{}).email || r.by || '';
+  qmsDialog({
+    title: 'إلغاء السجل — «ملغي»',
+    bodyHtml: 'السجل <b>' + esc(recLabel(r)) + '</b> هيبقى «ملغي»: بيخرج من كل القوايم والعدّادات والطوابير، وتاريخه وتوقيعاته بتفضل موجودة. الإلغاء مش حذف — السجل بيفضل يتشاف من «السجلات الملغية».',
+    ok: 'اعتبرها ملغي', danger: true,
+    fields: [
+      { k:'why', label:'سبب الإلغاء (إلزامي)', type:'textarea', ph:'مثال: اتوافق عليه بالغلط — الصح في سجل تاني' },
+      { k:'nm', label:'اسم من ألغى (إلزامي)', type:'text', value: me }
+    ],
+    onOk: function (v) {
+      const why = String(v.why||'').trim(), nm = String(v.nm||'').trim();
+      if (!why) { toast('الإلغاء محتاج سبب مكتوب.', 'err'); return; }
+      if (!nm) { toast('الإلغاء محتاج اسم.', 'err'); return; }
+      r.void = { reason: why, by: nm, at: new Date().toISOString(), by_email: me, was: (r.status || '') };
+      r.status = 'void';
+      upsert(ST.recs, r); syEnqueue(); schedulePush();
+      try { qmsLog(r.id, 'void', { reason: why, by: nm }); } catch (e) {}
+      toast('السجل بقى «ملغي».', 'ok');
+      go('recs');
+    }
+  });
+}
+function apprBanner(r){
+  if (!r || r.appr_state !== 'pending_mgr') return '';
+  return '<div class="card" style="border-inline-start:4px solid var(--brand-500)"><b>مستني موافقة مدير الإدارة.</b> ' +
+    'السجل مسند لإدارة ' + esc(deptName(r.assigned_dept)) + ' كبند موافقة، وبعد الاعتماد يتحوّل لـ' + esc(deptName(r.pending_target || '')) + '.' +
+    (r.route_why ? ('<div class="sub">' + esc(r.route_why) + '</div>') : '') + '</div>';
+}
+function voidBanner(r){
+  if (!isVoid(r)) return '';
+  const v = r.void || {};
+  return '<div class="warn"><b>السجل ده «ملغي».</b> السبب: ' + esc(v.reason || '—') +
+    ' — بواسطة ' + esc(v.by || '—') + ' في ' + esc(fmtD(String(v.at||'').slice(0,10))) +
+    '. مش داخل في أي قايمة ولا عدّاد ولا طابور، وتاريخه وتوقيعاته محفوظة.</div>';
+}
 /* ================= قفل السجل وإعادة فتحه ================= */
 function recRoleNow(){ try { return (CLOUD.company||{}).role || (sbSession()||{}).role || ''; } catch(e){ return ''; } }
 function recClose(id){
-  const r = allRecs().filter(function(x){ return String(x.id)===String(id); })[0];
+  const r = recById(id);
   if(!r) return;
+  if(isVoid(r)){ toast('السجل ده «ملغي» — مش بيتقفل.', 'err'); return; }
   const who = (sbSession()||{}).email || r.by || '';
   qmsDialog({
     title: 'قفل السجل وتوقيعه',
@@ -5834,8 +6146,9 @@ function recClose(id){
   });
 }
 function recReopen(id){
-  const r = allRecs().filter(function(x){ return String(x.id)===String(id); })[0];
+  const r = recById(id);
   if(!r || !r.closed) return;
+  if(isVoid(r)){ toast('السجل ده «ملغي» — مش بيترجع مفتوح.', 'err'); return; }
   qmsDialog({
     title: 'إعادة فتح السجل',
     bodyHtml: 'السجل <b>' + esc(recLabel(r)) + '</b> مقفول. هيتفتح للتعديل، والسبب اللي هتكتبه هيتسجل في التتبع مع اللي كان مقفله.',
@@ -6122,7 +6435,7 @@ async function attPrintAppend(rec){
 
 /* ---------- طباعة سجل معبّى ---------- */
 function printRec(id) {
-  const r = allRecs().filter(function (x) { return x.id === id; })[0];
+  const r = recById(id);
   if (!r) { toast('السجل مش موجود.', 'err'); return; }
   const f = formById(r.form_id);
   if (!f) { toast('تعريف النموذج مش موجود على الجهاز.', 'err'); return; }
@@ -6147,7 +6460,7 @@ function printRec(id) {
     }).concat([['رقم السجل', r.no || '']]).concat(r.by ? [['أعدّه', r.by]] : []),
     cols: [{ label: '#', w: 4 }].concat(cols.map(function (c) { return { label: c.label, en: c.en || '', unit: c.unit || '', w: c.w || 20 }; })),
     rows: rowsHtml,
-    notes: r.note || '',
+    notes: (isVoid(r) ? ('سجل ملغي — السبب: ' + ((r.void||{}).reason || '') + ' — بواسطة ' + ((r.void||{}).by || '') + '. ') : '') + (r.note || ''),
     sign: (f.sign && f.sign.length) ? f.sign : DATA.print.sign
   };
   Promise.resolve(doPrint(spec)).then(function(){ attPrintAppend(r); });
@@ -6730,7 +7043,7 @@ function assistPage(q) {
   const recId = q && q.get ? q.get('rec') : '';
   if (!recId) { AN_CUR = null; anPicker(app); return; }
   if (!AN_CUR || AN_CUR.recId !== recId) AN_CUR = { recId: recId, idx: null };
-  const r = allRecs().filter(function (x) { return x.id === recId; })[0];
+  const r = recById(recId);
   if (!r) {
     app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'assist\')">رجوع</button></div>' +
       '<div class="card"><b>السجل مش موجود</b><p class="mut">ممكن يكون اتمسح أو لسه ما اتزامنش.</p></div>';
@@ -6865,7 +7178,7 @@ function anBind(r) {
   const sv = $('ansave');
   if (sv) sv.onclick = function () {
     if (!AN_LAST) return;
-    const rec = allRecs().filter(function (x) { return x.id === r.id; })[0];
+    const rec = recById(r.id);
     if (!rec) return;
     rec.rca = { text: AN_LAST.text, gap: AN_LAST.gap, level: AN_LEVEL[AN_LAST.lvl - 1], item: AN_LAST.item, src: AN_LAST.src || 'rules', at: new Date().toISOString(), by: (sbSession() || {}).email || '' };
     upsert(ST.recs, rec);
@@ -7274,7 +7587,7 @@ function qrUrlFor(id) {
   return base + '#q?c=' + encodeURIComponent(String(id));
 }
 async function printQrLabel(recId) {
-  let r = allRecs().filter(function (x) { return String(x.id) === String(recId); })[0];
+  let r = recById(recId);
   if (!r) {
     try {
       const rows = await sbFetch('/rest/v1/qms_records?id=eq.' + encodeURIComponent(recId) + '&select=id,data');
@@ -8492,8 +8805,9 @@ async function qmsLog(recId, action, meta) {
   } catch (e) {}
 }
 function qmsApprove(id) {
-  const r = allRecs().filter(function (x) { return x && x.id === id; })[0];
+  const r = recById(id);
   if (!r) return;
+  if (isVoid(r)) { toast('السجل ده «ملغي» — مش بيتعتمد.', 'err'); return; }
   qAsk('هيتعتمد السجل ' + recLabel(r) + ' ويتقفل. بعد الاعتماد مفيش تعديل إلا بفتح إصدار جديد.', function () {
     const s = sbSession() || {};
     const me = (s.user && s.user.email) || s.email || ((objOf(ST.settings).email) || '');
@@ -11542,6 +11856,7 @@ const NAV_GROUPS = [
   { t: 'الرئيسية', items: [['home', 'لوحة التحكم', '']] },
   { t: 'العمليات والسجلات', items: [
     ['recs', 'السجلات المعبأة', ''],
+    ['queue', 'الطابور', ''],
     ['forms', 'كتالوج النماذج', ''],
     ['labcols', 'أعمدة نماذج المعمل', 'mgr', 1],
     ['assist', 'تحليل البند', '', 1],
@@ -11567,6 +11882,7 @@ const NAV_GROUPS = [
   { t: 'بيانات الشركة', items: [
     ['set', 'بيانات الشركة', 'mgr'],
     ['depts', 'نطاق الجودة والإدارات', 'mgr', 1],
+    ['routes', 'مسارات البند والإدارة', 'mgr', 1],
     ['lists', 'قوائم الشركة', 'mgr', 1],
     ['cats', 'التصنيفات', 'mgr', 1],
     ['acct', 'حسابي والإيميل', '', 1],
