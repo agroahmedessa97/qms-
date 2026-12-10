@@ -3,7 +3,7 @@
    فبيشتغل من أي مجلد وعلى أي هوست. */
 /* اسم الكاش مش مكتوب بإيد: بيتاخد من رقم البناء اللي في رابط العامل نفسه (sw.js?v=...).
    الاحتياطي تحت بيتحدّث بسكربت البناء، والبناء بيفشل لو رجع اسم كاش مكتوب بإيد. */
-const FALLBACK = '2026-12-10-117';
+const FALLBACK = '2026-12-10-118';
 const V = (function () { try { return new URL(self.location.href).searchParams.get('v') || ''; } catch (e) { return ''; } })();
 const CACHE = 'qms-' + (V || FALLBACK);
 const BASE = new URL('./', self.registration.scope).href;
