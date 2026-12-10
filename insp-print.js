@@ -24,7 +24,7 @@
       list.forEach(function (it) {
         n++;
         rows += '<tr>' +
-          '<td class="c">' + it.no + '</td>' +
+          '<td class="c">' + esc(it.docNo || it.no) + '</td>' +
           '<td class="c"><b>' + it.cls + '</b></td>' +
           '<td>' + esc(it.text) + '</td>' +
           '<td class="c">' + esc(st(it.state)) + '</td>' +
@@ -77,7 +77,8 @@
       '<span>القائمة: ' + esc(cl.code || '') + ' إصدار ' + esc(cl.edition || '01') + '</span>' +
       '<span>تاريخ الطباعة: ' + esc(new Date(run.at).toLocaleDateString('ar-EG')) + '</span></div>' +
       '<div class="kpi"><div><b>' + pct(run.overall.pct) + '</b>الجاهزية</div>' +
-      '<div><b>' + run.totals.covered + ' من ' + run.totals.scored + '</b>بند مغطى</div>' +
+      '<div><b>' + (run.totals.scored ? run.totals.covered + ' من ' + run.totals.scored
+        : run.totals.covered + ' من ' + run.totals.items) + '</b>' + (run.totals.scored ? 'بند مغطى' : 'بند متأكد') + '</div>' +
       '<div><b>' + run.gaps.length + '</b>بند ناقص</div>' +
       '<div><b>' + run.totals.unverifiable + '</b>إثبات يدوي</div>' +
       '<div><b>' + (run.overall.verdict === 'pass' ? 'مطابق' : run.overall.verdict === 'fail' ? 'غير مطابق' : 'غير مكتمل') + '</b>الحكم</div></div>' +
@@ -119,7 +120,7 @@
     var lines = [head.join(',')];
     function q(v) { v = String(v == null ? '' : v); return '"' + v.replace(/"/g, '""') + '"'; }
     run.items.forEach(function (it) {
-      lines.push([it.no, it.cls, it.sec || '', q(it.text), q(st(it.state)), it.owner,
+      lines.push([it.docNo || it.no, it.cls, it.sec || '', q(it.text), q(st(it.state)), it.owner,
         q(it.bindings.map(function (b) { return (b.code || 'يدوي') + ':' + st(b.state); }).join(' | ')),
         q(it.close || '')].join(','));
     });

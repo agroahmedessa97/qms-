@@ -29,7 +29,7 @@
     na: 'لا ينطبق'
   };
 
-  var CLS_LABEL = { H: 'حرج', I: 'مهم', N: 'عادي' };
+  var CLS_LABEL = { H: 'حرج', I: 'مهم', N: 'عادي', CD: 'الحماية المدنية' };
 
   var FREQ_DAYS = {
     hourly: 1, daily: 1, weekly: 7, biweekly: 14, monthly: 31,

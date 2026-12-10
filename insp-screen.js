@@ -42,7 +42,8 @@
           '<span class="insp-sub" style="display:block;margin-top:4px">والرقم ده اللي الملف يثبته النهاردة، مش حكم على الشغل.</span></p>' +
         '<div class="insp-hero-main">' +
           '<div class="insp-hero-num"><div class="insp-big">' + pctTxt(run.overall.pct) + '</div>' +
-            '<div class="insp-sub">' + t.covered + ' بند مغطى من ' + t.scored + ' بند محتسب</div></div>' +
+            '<div class="insp-sub">' + (t.scored ? t.covered + ' بند مغطى من ' + t.scored + ' بند محتسب'
+              : t.covered + ' من ' + t.items + ' بند متأكد — والباقي محتاج إثبات') + '</div></div>' +
           '<div class="insp-hero-verdict"><span class="insp-verdict ' + vClass + '">' + esc(vText) + '</span>' +
             (run.overall.headline && run.overall.verdict === 'fail' ? '<div class="insp-sub" style="margin-top:10px;line-height:1.7">' + esc(run.overall.headline) + '</div>' : '') +
           '</div>' +
@@ -114,7 +115,7 @@
     var cl = it.cls;
     var owner = it.owner;
         return '<div class="insp-gap" data-item="' + it.no + '">' +
-      '<div class="insp-no">' + it.no + '<br><span class="insp-cls ' + cl + '">' + cl + '</span></div>' +
+      '<div class="insp-no">' + esc(it.docNo || it.no) + '<br><span class="insp-cls ' + cl + '">' + cl + '</span></div>' +
       '<div><div class="insp-txt">' + esc(it.text) + '</div>' +
         '<div class="insp-why">' + esc((it.missingWhat && it.missingWhat[0]) || it.note || '') + '</div>' +
         '<div class="insp-close">إزاي يتقفل: ' + esc(it.close || '') + '</div>' +
@@ -142,7 +143,7 @@
         '<span class="insp-rule">(' + esc(s.ref || '') + ')</span></summary>';
       list.forEach(function (it) {
         html += '<div class="insp-item"><div><span class="insp-cls ' + it.cls + '">' + it.cls + '</span> ' +
-          '<span class="insp-no" style="color:#98a2b3">' + it.no + '</span></div>' +
+          '<span class="insp-no" style="color:#98a2b3">' + esc(it.docNo || it.no) + '</span></div>' +
           '<div><div class="insp-b">' + esc(it.text) + '</div>' +
           '<div class="insp-ev">' + it.bindings.map(function (b) {
             return esc(b.desc) + ' → <b>' + esc(stLabel(b.state)) + '</b>' + (b.why ? ' (' + esc(b.why) + ')' : '') +
