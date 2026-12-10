@@ -118,7 +118,7 @@ details summary{cursor:pointer;color:var(--brand-600);font-weight:700;min-height
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="الجودة">
-<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-113">
+<link rel="stylesheet" href="insp-screen.css?v=2026-12-10-114">
 </head>
 
 <body>
@@ -3521,14 +3521,15 @@ function docEdit(q) {
   drawFiles();
 }
 function delDoc(id) {
-  if (!confirm('يتشال المستند ده من الشاشات ويبقى في سلة المحذوفات 48 ساعة؟ مسؤول النظام يقدر يرجّعه قبل كده، وبعد الـ48 ساعة الملفات بتتمسح خلاص.')) return;
-  const d = allDocs().filter(function (x) { return x.id === id; })[0];
-  /* الملفات مبتتمسحش دلوقتي: بتفضل مع المستند لحد ما الـ48 ساعة تخلص */
-  const atts = d ? (d.files || []).filter(function (f) { return f.storage === 'cloud' && f.path; })
-    .map(function (f) { return { path: f.path }; }) : [];
-  removeFrom(ST.docs, id);
-  syEnqueueTomb(ST.docs, id, { label: d ? ((d.no ? (d.no + ' — ') : '') + (d.title || '')) : null, attachments: atts });
-  go('docs');
+  const d0 = allDocs().filter(function (x) { return x.id === id; })[0];
+  qAsk('هيتشال المستند ' + ((d0 && d0.no) ? (d0.no + ' — ') : '') + ((d0 && d0.title) || '') + ' من الشاشات، ويبقى في سلة المحذوفات 48 ساعة. مسؤول النظام يقدر يرجّعه قبل كده، وبعد الـ48 ساعة الملفات بتتمسح خلاص.', function () {
+    const d = allDocs().filter(function (x) { return x.id === id; })[0];
+    const atts = d ? (d.files || []).filter(function (f) { return f.storage === 'cloud' && f.path; })
+      .map(function (f) { return { path: f.path }; }) : [];
+    removeFrom(ST.docs, id);
+    syEnqueueTomb(ST.docs, id, { label: d ? ((d.no ? (d.no + ' — ') : '') + (d.title || '')) : null, attachments: atts });
+    go('docs');
+  }, { title: 'حذف مستند', ok: 'احذف المستند', danger: true });
 }
 
 /* ---------- تخزين الملفات ---------- */
@@ -5906,6 +5907,26 @@ function paramsPage(){
 }
 
 /* ================= تأكيد داخل الصفحة (مش dialog المتصفح) ================= */
+function qAsk(msg, onYes, opts) {
+  opts = opts || {};
+  qmsDialog({
+    title: opts.title || 'تأكيد',
+    bodyHtml: esc(msg),
+    ok: opts.ok || 'تمام',
+    danger: !!opts.danger,
+    onOk: function () { try { onYes(); } catch (e) { toast('حصل خطأ: ' + String((e && e.message) || e), 'err'); } }
+  });
+}
+function qAskText(msg, def, onYes, opts) {
+  opts = opts || {};
+  qmsDialog({
+    title: opts.title || 'اكتب',
+    bodyHtml: esc(msg),
+    ok: opts.ok || 'حفظ',
+    fields: [{ k: 'v', label: opts.label || '', type: opts.multiline ? 'textarea' : 'text', value: def == null ? '' : def }],
+    onOk: function (v) { try { onYes(v && v.v != null ? v.v : ''); } catch (e) { toast('حصل خطأ: ' + String((e && e.message) || e), 'err'); } }
+  });
+}
 function qmsDialog(opts){
   const old=document.getElementById('qmsDlg'); if(old) old.remove();
   const d=document.createElement('div');
@@ -7661,9 +7682,10 @@ function qnMarkRead() {
   }
 }
 function qnClearAll() {
-  if (!confirm('تمسح كل الإشعارات من القايمة؟ (قايمة «تحت المراقبة» مش بتتمسح)')) return;
-  persist(qnKeyList(), JSON.stringify([]));
-  qnPaint(); render();
+  qAsk('تمسح كل الإشعارات من القايمة؟ (قايمة «تحت المراقبة» مش بتتمسح)', function () {
+    persist(qnKeyList(), JSON.stringify([]));
+    qnPaint(); render();
+  }, { title: 'مسح الإشعارات', ok: 'امسح' });
 }
 
 /* ---------- تحليل البيانات: الناقص وعدم المطابقة ---------- */
@@ -8411,19 +8433,20 @@ async function qmsLog(recId, action, meta) {
 function qmsApprove(id) {
   const r = allRecs().filter(function (x) { return x && x.id === id; })[0];
   if (!r) return;
-  if (!confirm('تعتمد السجل وتقفله؟ بعد الاعتماد مفيش تعديل إلا بفتح إصدار جديد.')) return;
-  const s = sbSession() || {};
-  const me = (s.user && s.user.email) || s.email || ((objOf(ST.settings).email) || '');
-  const sig = { by: me, role: CLOUD.role || '', at: new Date().toISOString() };
-  r.sig = sig;
-  r.sigs = (Array.isArray(r.sigs) ? r.sigs : []).concat([sig]);
-  r.locked = true;
-  r.status = 'approved';
-  r.at = new Date().toISOString();
-  qmsSaveRec(r);
-  qmsLog(id, 'approve', { by: me, role: CLOUD.role || '', rev: r.rev || '' });
-  toast('السجل اتاعتمد واتقفل — مفيش تعديل إلا بإصدار جديد.', 'ok');
-  render();
+  qAsk('هيتعتمد السجل ' + recLabel(r) + ' ويتقفل. بعد الاعتماد مفيش تعديل إلا بفتح إصدار جديد.', function () {
+    const s = sbSession() || {};
+    const me = (s.user && s.user.email) || s.email || ((objOf(ST.settings).email) || '');
+    const sig = { by: me, role: CLOUD.role || '', at: new Date().toISOString() };
+    r.sig = sig;
+    r.sigs = (Array.isArray(r.sigs) ? r.sigs : []).concat([sig]);
+    r.locked = true;
+    r.status = 'approved';
+    r.at = new Date().toISOString();
+    qmsSaveRec(r);
+    qmsLog(id, 'approve', { by: me, role: CLOUD.role || '', rev: r.rev || '' });
+    toast('السجل اتاعتمد واتقفل — مفيش تعديل إلا بإصدار جديد.', 'ok');
+    render();
+  }, { title: 'اعتماد السجل', ok: 'اعتمد واقفل' });
 }
 function qmsNewRev(id) {
   const r = allRecs().filter(function (x) { return x && x.id === id; })[0];
@@ -8434,16 +8457,17 @@ function qmsNewRev(id) {
     if (!isNaN(n)) return ('0' + (n + 1)).slice(-2);
     return v;
   })(cur);
-  if (!confirm('فتح إصدار جديد (' + cur + ' ← ' + nxt + ')؟ السجل هيتفتح للتعديل، والاعتماد القديم بيفضل في سجل التغييرات.')) return;
-  r.rev = nxt;
-  r.locked = false;
-  r.sig = null;
-  r.status = 'draft';
-  r.at = new Date().toISOString();
-  qmsSaveRec(r);
-  qmsLog(id, 'unlock', { rev: nxt, prev: cur });
-  toast('اتفتح إصدار جديد: ' + nxt, 'ok');
-  render();
+  qAsk('هيتفتح إصدار جديد للسجل ' + recLabel(r) + ': ' + cur + ' ← ' + nxt + '. السجل هيتفتح للتعديل، والاعتماد القديم بيفضل في سجل التغييرات.', function () {
+    r.rev = nxt;
+    r.locked = false;
+    r.sig = null;
+    r.status = 'draft';
+    r.at = new Date().toISOString();
+    qmsSaveRec(r);
+    qmsLog(id, 'unlock', { rev: nxt, prev: cur });
+    toast('اتفتح إصدار جديد: ' + nxt, 'ok');
+    render();
+  }, { title: 'إصدار جديد', ok: 'افتح إصدار ' + nxt });
 }
 
 /* ---------- تركيب الأزرار والقفل في شاشة السجل ---------- */
@@ -9137,7 +9161,7 @@ function impNorm(s) {
 }
 const IMP_LIBS = { xlsx: ['qms-vendor-xlsx.js', 'XLSX'], mammoth: ['qms-vendor-mammoth.js', 'mammoth'], pdfjs: ['qms-vendor-pdfjs.js', 'pdfjsLib'], tess: ['qms-vendor-tesseract.js', 'Tesseract'] };
 const IMP_LIB_P = {};
-window.QMS_BUILD = '2026-12-10-113';
+window.QMS_BUILD = '2026-12-10-114';
 function qmsV(f) { return f + '?v=' + (window.QMS_BUILD || 'dev'); }
 function impLib(which) {
   const spec = IMP_LIBS[which];
@@ -10238,18 +10262,19 @@ async function qmsTrashPurge() {
 /* الرجوع من السلة */
 async function qmsTrashRestore(id) {
   if (!id) return;
-  if (!confirm('ترجّع الحاجة دي زي ما كانت؟')) return;
-  try {
-    const r = await sbFetch('/rest/v1/rpc/qms_trash_restore', {
-      method: 'POST', body: { p_company: CLOUD.company.id, p_id: id }
-    });
-    toast('رجعت: ' + ((r && r.label) || 'تم'), 'ok');
-  } catch (e) {
-    toast('مش رجع: ' + String((e && e.message) || e).slice(0, 140), 'err');
-    return;
-  }
-  try { if (typeof pullMerge === 'function') await pullMerge(); } catch (e) {}
-  try { if (route().r === 'trash') trashPage(); else render(); } catch (e) {}
+  qAsk('ترجّع الحاجة دي زي ما كانت؟', async function () {
+    try {
+      const r = await sbFetch('/rest/v1/rpc/qms_trash_restore', {
+        method: 'POST', body: { p_company: CLOUD.company.id, p_id: id }
+      });
+      toast('رجعت: ' + ((r && r.label) || 'تم'), 'ok');
+    } catch (e) {
+      toast('مش رجع: ' + String((e && e.message) || e).slice(0, 140), 'err');
+      return;
+    }
+    try { if (typeof pullMerge === 'function') await pullMerge(); } catch (e) {}
+    try { if (route().r === 'trash') trashPage(); else render(); } catch (e) {}
+  }, { title: 'رجوع من السلة', ok: 'رجّع' });
 }
 
 async function trashPage() {
@@ -10994,13 +11019,14 @@ async function supEditPage(sup) {
 }
 
 async function supUnlink(linkId, supId) {
-  if (!confirm('تفك الربط بين المخالفة والمورد؟ الدرجة هتتحسب من جديد.')) return;
-  try {
-    await sbFetch('/rest/v1/rpc/qms_link_remove', { method: 'POST', body: { p_company: CLOUD.company.id, p_id: linkId } });
-    toast('اتفك.', 'ok');
-  } catch (e) { toast('مش قادر أفك: ' + String((e && e.message) || e).slice(0, 120), 'err'); }
-  const s = supById(supId);
-  if (s) supEditPage(s); else go('sup');
+  qAsk('تفك الربط بين المخالفة والمورد؟ الدرجة هتتحسب من جديد.', async function () {
+    try {
+      await sbFetch('/rest/v1/rpc/qms_link_remove', { method: 'POST', body: { p_company: CLOUD.company.id, p_id: linkId } });
+      toast('اتفك.', 'ok');
+    } catch (e) { toast('مش قادر أفك: ' + String((e && e.message) || e).slice(0, 120), 'err'); }
+    const s = supById(supId);
+    if (s) supEditPage(s); else go('sup');
+  }, { title: 'فك الربط', ok: 'افك الربط' });
 }
 
 /* ==================================================================
@@ -11931,20 +11957,21 @@ function analysisForm() {
 function analysisDel(i) {
   const l = analyses();
   if (!l[i]) return;
-  if (!confirm('يتشال التحليل ده من القايمة؟')) return;
-  l.splice(i, 1);
-  saveList('qc/analyses', l);
-  try { if (typeof touch === 'function') touch('qc/analyses'); } catch (e) {}
-  try { schedulePush(); } catch (e) {}
-  render();
+  qAsk('يتشال التحليل ده من القايمة؟', function () {
+    l.splice(i, 1);
+    saveList('qc/analyses', l);
+    try { if (typeof touch === 'function') touch('qc/analyses'); } catch (e) {}
+    try { schedulePush(); } catch (e) {}
+    render();
+  }, { title: 'حذف تحليل', ok: 'احذف', danger: true });
 }
 
 </script>
-<script src="insp-engine.js?v=2026-12-10-113"></script>
-<script src="insp-print.js?v=2026-12-10-113"></script>
-<script src="insp-screen.js?v=2026-12-10-113"></script>
-<script src="insp-catalog.js?v=2026-12-10-113"></script>
-<script src="insp-editor.js?v=2026-12-10-113"></script>
-<script src="insp-adapter-qms.js?v=2026-12-10-113"></script>
+<script src="insp-engine.js?v=2026-12-10-114"></script>
+<script src="insp-print.js?v=2026-12-10-114"></script>
+<script src="insp-screen.js?v=2026-12-10-114"></script>
+<script src="insp-catalog.js?v=2026-12-10-114"></script>
+<script src="insp-editor.js?v=2026-12-10-114"></script>
+<script src="insp-adapter-qms.js?v=2026-12-10-114"></script>
 <script src="qms-sync.js"></script>
 </body></html>
