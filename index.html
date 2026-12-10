@@ -2009,9 +2009,10 @@ async function assignOnSave(rec) {
   return { dept: target, role: targetRole, why: why, stage: 'target' };
 }
 /* اعتماد مدير الإدارة وتحويل السجل للهدف */
-function approveToTarget(id) {
+async function approveToTarget(id) {
   const r = recById(id);
   if (!r || r.appr_state !== 'pending_mgr') return;
+  try { await qmsMembers(); } catch (e) {}
   const me = ((sbSession() || {}).email || '').toLowerCase();
   const mine = __memA.filter(function (m) { return m.email === me; })[0] || null;
   if (!isDeptMgr(mine) || (mine.dept !== r.assigned_dept)) { toast('الاعتماد لمدير الإدارة المسندة.', 'err'); return; }
@@ -4743,7 +4744,8 @@ function queuePage() {
   const app = $('app');
   const d = myDept();
   const mgr = isManager();
-  const rows = mgr
+  const allDeptsView = (CLOUD.role === 'qgm');
+  const rows = allDeptsView
     ? allRecs().filter(function (r) { return r.assigned_dept && !r.closed; })
     : myQueue();
   rows.sort(function (a, b) { return String(a.assigned_at || a.at || '').localeCompare(String(b.assigned_at || b.at || '')); });
@@ -4763,7 +4765,7 @@ function queuePage() {
   app.innerHTML = '<div class="bar"><button class="btn s" onclick="go(\'home\')">رجوع</button>' +
       (mgr ? '<button class="btn s" onclick="go(\'routes\')">مسارات البند والإدارة</button>' : '') + '</div>' +
     '<h2>الطابور</h2>' +
-    '<p class="mut">' + (mgr ? ('كل الإدارات — ' + rows.length + ' سجل مستني.') : (d ? ('إدارتك: ' + esc(deptName(d)) + ' — ' + rows.length + ' سجل مستني.') : 'مفيش إدارة مسجلة على حسابك، فمفيش طابور.')) + '</p>' +
+    '<p class="mut">' + (allDeptsView ? ('كل الإدارات — ' + rows.length + ' سجل مستني.') : (d ? ('إدارتك: ' + esc(deptName(d)) + ' — ' + rows.length + ' سجل مستني.') : 'مفيش إدارة مسجلة على حسابك، فمفيش طابور.')) + '</p>' +
     (rows.length ? '<div class="card" style="overflow:auto"><table class="frm2">' + head + body + '</table></div>'
       : '<div class="card"><p class="mut">مفيش حاجة مستنية.</p></div>');
 }
