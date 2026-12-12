@@ -31,6 +31,10 @@ import android.webkit.DownloadListener;
 import java.io.File;
 import java.io.FileOutputStream;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Button;
+import android.view.Gravity;
 import android.widget.Toast;
 
 import org.json.JSONObject;
@@ -57,6 +61,11 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 4403;
     private static final int REQ_CAM = 4404;
     private static final int REQ_CAMERA_PERM = 4405;
+    private static final int REQ_PERM_FLOW = 4500;
+    private static final String[] PERM_FLOW = {
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.CAMERA",
+            "android.permission.RECORD_AUDIO"};
 
     private WebView web;
     private boolean needCacheClear = false;
@@ -69,13 +78,13 @@ public class MainActivity extends Activity {
     private PermissionRequest micRequest;
     private PermissionRequest videoRequest;
     private Uri cameraOut;
+    private View permScreen;
+    private int permStep;
     private WebView printView;
     private FrameLayout root;
     private int lastInsetTop, lastInsetBottom;
     private int lastIme;
     private int lastL, lastR, lastPadTop, lastPadBottom;
-    /* what the page itself already reserves with env(safe-area-inset-*), in px */
-    private volatile int pageEnvTop, pageEnvBottom;
     private String pendingUrl;
     private volatile boolean drawerOpen;
 
@@ -263,15 +272,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         web.setBackgroundColor(0xFF__BG__);
         root.addView(web);
-        if (Build.VERSION.SDK_INT >= 30) {
-            /* Ask the system to fit the content above the bars where that still works
-               (Android 11-14). Android 15+ ignores it and is always edge to edge, so
-               the insets padding below is what keeps the page out of the bars. */
-            try {
-                getWindow().setDecorFitsSystemWindows(true);
-            } catch (Throwable ignored) {
-            }
-        }
         setContentView(root);
 
         WebSettings s = web.getSettings();
@@ -298,6 +298,7 @@ public class MainActivity extends Activity {
 
         applyInsets();
         needCacheClear = isNewBuild();
+        maybeShowPermissionIntro();
 
         pendingUrl = state == null ? pushUrl(getIntent()) : null;
         HsePush.createChannels(this);
@@ -446,16 +447,6 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** Measures what env(safe-area-inset-*) resolves to inside this WebView. */
-    private static final String ENV_PROBE =
-        "(function(){try{var d=document.createElement('div');" +
-        "d.style.cssText='position:absolute;top:0;left:0;width:1px;height:1px;visibility:hidden;" +
-        "padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';" +
-        "(document.body||document.documentElement).appendChild(d);" +
-        "var cs=getComputedStyle(d);" +
-        "var t=parseFloat(cs.paddingTop)||0,b=parseFloat(cs.paddingBottom)||0;" +
-        "if(d.parentNode)d.parentNode.removeChild(d);" +
-        "if(window.HSEUI&&HSEUI.env)HSEUI.env(Math.round(t),Math.round(b));}catch(e){}})()";
 
     private static final String CLEAR_JS =
         "(async function(){try{var rs=await navigator.serviceWorker.getRegistrations();" +
@@ -468,42 +459,143 @@ public class MainActivity extends Activity {
      * WebView would sit under the status bar, the navigation bar and the keyboard.
      * Pad the WebView by the system bars, the display cutout and the keyboard.
      */
-    private void applyInsets() {
-        /* The listener goes on the container: a parent that consumes insets can stop the
-           dispatch to the WebView, and the container is the view we pad anyway. */
-        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-            @Override
-            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                applyPad(insets);
-                return insets;
-            }
-        });
-        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            public void onViewAttachedToWindow(View v) {
-                syncInsets();
-            }
+    /**
+     * The page owns the safe area. It ships viewport-fit=cover and reserves the system
+     * bars itself with env(safe-area-inset-*), so the shell keeps the WebView edge to
+     * edge and adds no padding anywhere: padding here as well is the doubled gap that
+     * kept showing up on the phone. The numbers stay in __shellInfo for diagnosis only.
+     */
+    /**
+     * One screen on the first launch after install: what the app needs and why, with a
+     * single button that asks for them one after another. Android never lets an install
+     * grant the dangerous ones, so this is the closest thing to asking at install time.
+     * It shows once per install and never again.
+     */
+    private void maybeShowPermissionIntro() {
+        final SharedPreferences sp = getSharedPreferences("shell", MODE_PRIVATE);
+        if (sp.getBoolean("permDone", false)) return;
+        if (Build.VERSION.SDK_INT < 23) {
+            sp.edit().putBoolean("permDone", true).apply();
+            return;
+        }
+        try {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setBackgroundColor(0xFFF7F7F5);
+            box.setGravity(Gravity.CENTER_HORIZONTAL);
+            box.setPadding(dp(24), dp(48), dp(24), dp(24));
 
-            public void onViewDetachedFromWindow(View v) {
-            }
-        });
-        root.post(new Runnable() {
-            public void run() {
-                syncInsets();
-            }
-        });
-        root.requestApplyInsets();
+            TextView title = new TextView(this);
+            title.setText("محتاجين الصلاحيات دي عشان التطبيق يشتغل");
+            title.setTextSize(19);
+            title.setGravity(Gravity.CENTER);
+            title.setTextColor(0xFF16323A);
+            box.addView(title);
+
+            TextView why = new TextView(this);
+            why.setText("\n• الإشعارات: عشان يوصلك تنبيه بالتصاريح والمخاطر أول ما تتنشر."
+                    + "\n• الكاميرا: عشان تصوّر وتقرا كود QR من الشاشة."
+                    + "\n• المايكروفون: عشان تسجّل ملاحظة صوتية بدل ما تكتب."
+                    + "\n\nلو رفضت واحدة، التطبيق بيفضل شغال والباقي زي ما هو.");
+            why.setTextSize(15);
+            why.setTextColor(0xFF33484F);
+            why.setPadding(0, dp(16), 0, dp(20));
+            box.addView(why);
+
+            Button go = new Button(this);
+            go.setText("تمام، اطلبها");
+            go.setTextSize(16);
+            go.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    permStep = 0;
+                    requestNextPerm();
+                }
+            });
+            box.addView(go);
+
+            root.addView(box, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            permScreen = box;
+        } catch (Throwable t) {
+            sp.edit().putBoolean("permDone", true).apply();
+        }
     }
 
-    private void syncInsets() {
-        try {
-            WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
-            if (wi != null) {
-                applyPad(wi);
-                return;
+    private void requestNextPerm() {
+        while (permStep < PERM_FLOW.length) {
+            String perm = PERM_FLOW[permStep];
+            if ("android.permission.POST_NOTIFICATIONS".equals(perm) && Build.VERSION.SDK_INT < 33) {
+                permStep++;
+                continue;
             }
+            try {
+                if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) {
+                    permStep++;
+                    continue;
+                }
+                requestPermissions(new String[]{perm}, REQ_PERM_FLOW + permStep);
+                return;
+            } catch (Throwable t) {
+                permStep++;
+            }
+        }
+        finishPermFlow();
+    }
+
+    private void finishPermFlow() {
+        try {
+            getSharedPreferences("shell", MODE_PRIVATE).edit().putBoolean("permDone", true).apply();
+            if (permScreen != null && permScreen.getParent() instanceof ViewGroup) {
+                ((ViewGroup) permScreen.getParent()).removeView(permScreen);
+            }
+            permScreen = null;
+            HsePush.ensureService(this);
+            HseUpdate.check(this, true);
         } catch (Throwable ignored) {
         }
-        applyResourceFallback();
+    }
+
+    /** A permission was refused and something needs it: say why, offer the settings. */
+    private void explainRefused(final String perm) {
+        String what = "android.permission.CAMERA".equals(perm) ? "الكاميرا"
+                : "android.permission.RECORD_AUDIO".equals(perm) ? "المايكروفون" : "الإشعارات";
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    new android.app.AlertDialog.Builder(MainActivity.this)
+                            .setTitle(what + " مش مسموح")
+                            .setMessage("عشان تستخدم " + what + " لازم تسمح بيه من إعدادات التطبيق.")
+                            .setPositiveButton("افتح الإعدادات", new android.content.DialogInterface.OnClickListener() {
+                                public void onClick(android.content.DialogInterface d, int w) {
+                                    openAppSettings();
+                                }
+                            })
+                            .setNegativeButton("مش دلوقتي", null)
+                            .show();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private void openAppSettings() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applyInsets() {
+        if (root != null) root.setPadding(0, 0, 0, 0);
+        if (web != null) web.setPadding(0, 0, 0, 0);
+        pushShellInfo();
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
     private int sysDimen(String name) {
@@ -514,78 +606,6 @@ public class MainActivity extends Activity {
             return 0;
         }
     }
-
-    /** No window insets yet: use the platform's own bar heights so the first frames are clear. */
-    private void applyResourceFallback() {
-        lastInsetTop = 0;
-        lastInsetBottom = 0;
-        setPad(0, sysDimen("status_bar_height"), 0, sysDimen("navigation_bar_height"));
-    }
-
-    /**
-     * Pad the container by the status bar, the navigation bar (gesture or three-button),
-     * the display cutout and the keyboard. The larger of the window inset and the
-     * platform's own bar height wins: a device that reports a short inset still gets the
-     * page clear of the bar, and nothing is ever added twice.
-     */
-    private void applyPad(WindowInsets insets) {
-        int l = 0, t = 0, r = 0, b = 0;
-        int ime = 0;
-        if (Build.VERSION.SDK_INT >= 30) {
-            android.graphics.Insets bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            l = bars.left;
-            t = bars.top;
-            r = bars.right;
-            b = bars.bottom;
-            ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
-        } else {
-            l = insets.getSystemWindowInsetLeft();
-            t = insets.getSystemWindowInsetTop();
-            r = insets.getSystemWindowInsetRight();
-            b = insets.getSystemWindowInsetBottom();
-        }
-        lastInsetTop = t;
-        lastInsetBottom = b;
-        lastIme = ime;
-
-        int statusRes = sysDimen("status_bar_height");
-        int navRes = sysDimen("navigation_bar_height");
-        int top = Math.max(t, statusRes);
-        int bottom = b;
-        if (navRes > 0 && (bottom == 0 || bottom * 2 < navRes)) {
-            bottom = Math.max(bottom, navRes);
-        }
-        if (ime > bottom) bottom = ime;
-
-        lastL = l;
-        lastR = r;
-        lastPadTop = top;
-        lastPadBottom = bottom;
-        applyEffectivePad(l, top, r, bottom);
-    }
-
-    /**
-     * The page reserves the system bars itself when it uses env(safe-area-inset-*).
-     * Padding for the same bar here as well is the doubled gap users see, so a side
-     * the page already covers is left at zero. The keyboard stays ours: the page
-     * cannot see it.
-     */
-    private void applyEffectivePad(int l, int t, int r, int b) {
-        if (pageEnvTop > 0) t = 0;
-        if (pageEnvBottom > 0) b = lastIme > 0 ? lastIme : 0;
-        setPad(l, t, r, b);
-    }
-
-    private void setPad(int l, int t, int r, int b) {
-        if (root == null) return;
-        if (root.getPaddingLeft() != l || root.getPaddingTop() != t
-                || root.getPaddingRight() != r || root.getPaddingBottom() != b) {
-            root.setPadding(l, t, r, b);
-        }
-        pushShellInfo();
-    }
-
 
     private String versionName() {
         try {
@@ -606,11 +626,15 @@ public class MainActivity extends Activity {
             o.put("versionName", versionName());
             o.put("sdk", Build.VERSION.SDK_INT);
             if (web != null) {
+                o.put("padT", root == null ? 0 : root.getPaddingTop());
+                o.put("padB", root == null ? 0 : root.getPaddingBottom());
                 o.put("padTop", root == null ? 0 : root.getPaddingTop());
                 o.put("padBottom", root == null ? 0 : root.getPaddingBottom());
                 o.put("padLeft", root == null ? 0 : root.getPaddingLeft());
                 o.put("padRight", root == null ? 0 : root.getPaddingRight());
             }
+            o.put("insT", lastInsetTop);
+            o.put("insB", lastInsetBottom);
             o.put("insetTop", lastInsetTop);
             o.put("insetBottom", lastInsetBottom);
             o.put("statusBarRes", sysDimen("status_bar_height"));
@@ -641,12 +665,7 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration cfg) {
         super.onConfigurationChanged(cfg);
         if (web == null) return;
-        web.post(new Runnable() {
-            public void run() {
-                web.requestApplyInsets();
-                syncInsets();
-            }
-        });
+        applyInsets();
     }
 
     /* ---------------- serving the bundled app ---------------- */
@@ -768,7 +787,6 @@ public class MainActivity extends Activity {
             view.evaluateJavascript(SHIM, null);
             view.evaluateJavascript("window.__shellWrapDrawer&&window.__shellWrapDrawer()", null);
             pushShellInfo();
-            view.evaluateJavascript(ENV_PROBE, null);
             /* The web app keeps its own update banner (hse_upd + service-worker update),
                so the shell no longer injects shell/update.js: it compared the build
                bundled in the APK with the live build, so it announced an update right
@@ -777,6 +795,8 @@ public class MainActivity extends Activity {
                 String extra = assetText("shell/offline.js");
                 if (extra.length() > 0) view.evaluateJavascript(extra, null);
             }
+            String rf = assetText("shell/refresh.js");
+            if (rf.length() > 0) view.evaluateJavascript(rf, null);
             String inst = assetText("shell/installer.js");
             if (inst.length() > 0) view.evaluateJavascript(inst, null);
             harvestSession(view);
@@ -869,6 +889,7 @@ public class MainActivity extends Activity {
                             micRequest = request;
                             requestPermissions(
                                     new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                            explainRefused("android.permission.RECORD_AUDIO");
                             return;
                         }
                     }
@@ -880,6 +901,7 @@ public class MainActivity extends Activity {
                             videoRequest = request;
                             requestPermissions(
                                     new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
+                            explainRefused("android.permission.CAMERA");
                             return;
                         }
                     }
@@ -927,6 +949,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code >= REQ_PERM_FLOW && code < REQ_PERM_FLOW + 10) {
+            permStep++;
+            requestNextPerm();
+            return;
+        }
         if (code == REQ_NOTIF) {
             reportPushPermission();
             return;
@@ -1260,14 +1287,6 @@ public class MainActivity extends Activity {
             drawerOpen = open;
         }
 
-        /** The page reports how much of the bars it already reserves itself. */
-        @JavascriptInterface
-        public void env(int top, int bottom) {
-            if (top == pageEnvTop && bottom == pageEnvBottom) return;
-            pageEnvTop = top;
-            pageEnvBottom = bottom;
-            applyEffectivePad(lastL, lastPadTop, lastR, lastPadBottom);
-        }
 
         @JavascriptInterface
         public String info() {
