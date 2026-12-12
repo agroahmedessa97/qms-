@@ -30,6 +30,7 @@ import android.util.Base64;
 import android.webkit.DownloadListener;
 import java.io.File;
 import java.io.FileOutputStream;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import org.json.JSONObject;
@@ -65,7 +66,10 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest micRequest;
     private WebView printView;
+    private FrameLayout root;
+    private int lastInsetTop, lastInsetBottom;
     private String pendingUrl;
+    private volatile boolean drawerOpen;
 
     private static final String SHIM =
         "(function(){\n" +
@@ -98,6 +102,24 @@ public class MainActivity extends Activity {
         "      }).catch(function(){T('مش قادر أجهّز الملف')});\n" +
         "    }\n" +
         "    window.__shellSaveFile=send;\n" +
+        "\n" +
+        "    /* ---- side drawer: mirror its state so the back key can close it ---- */\n" +
+        "    function __wrapDrawer(){\n" +
+        "      if(window.__drawerWrapped) return;\n" +
+        "      var U=window.HSEUI;\n" +
+        "      function mark(v){ try{ if(U) U.drawer(!!v); }catch(e){} }\n" +
+        "      function wrap(o,c){\n" +
+        "        var a=window[o], b=window[c];\n" +
+        "        if(typeof a==='function') window[o]=function(){ mark(true); return a.apply(this,arguments); };\n" +
+        "        if(typeof b==='function') window[c]=function(){ mark(false); return b.apply(this,arguments); };\n" +
+        "        return typeof a==='function'||typeof b==='function';\n" +
+        "      }\n" +
+        "      var one=wrap('hseOpenDrawer','hseCloseDrawer');\n" +
+        "      var two=wrap('openDr','closeDr');\n" +
+        "      if(one||two) window.__drawerWrapped=1;\n" +
+        "    }\n" +
+        "    window.__shellWrapDrawer=__wrapDrawer;\n" +
+        "    __wrapDrawer();\n" +
         "\n" +
         "    /* a real tap on a download link */\n" +
         "    document.addEventListener('click',function(ev){\n" +
@@ -226,10 +248,13 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
 
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF__BG__);
         web = new WebView(this);
         web.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         web.setBackgroundColor(0xFF__BG__);
+        root.addView(web);
         if (Build.VERSION.SDK_INT >= 30) {
             /* Ask the system to fit the content above the bars where that still works
                (Android 11-14). Android 15+ ignores it and is always edge to edge, so
@@ -239,7 +264,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
-        setContentView(web);
+        setContentView(root);
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -258,6 +283,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
         web.addJavascriptInterface(new PushBridge(), "HSEPushNative");
         web.addJavascriptInterface(new UpdateBridge(), "HSEUpdate");
+        web.addJavascriptInterface(new UiBridge(), "HSEUI");
         web.setWebViewClient(new ShellClient());
         web.setWebChromeClient(new ShellChrome());
         web.setDownloadListener(new ShellDownload());
@@ -376,6 +402,7 @@ public class MainActivity extends Activity {
             w.postDelayed(new Runnable() {
                 public void run() {
                     if (HsePush.needsSession(MainActivity.this)) harvestSession(w);
+                    w.evaluateJavascript("window.__shellWrapDrawer&&window.__shellWrapDrawer()", null);
                 }
             }, d);
         }
@@ -423,46 +450,66 @@ public class MainActivity extends Activity {
      * Pad the WebView by the system bars, the display cutout and the keyboard.
      */
     private void applyInsets() {
-        web.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+        /* The listener goes on the container: a parent that consumes insets can stop the
+           dispatch to the WebView, and the container is the view we pad anyway. */
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                applyPad(v, insets);
+                applyPad(insets);
                 return insets;
             }
         });
-        /* The listener only fires once the view is attached and the window dispatches
-           insets, so also read them straight from the window on attach and after the
-           first layout. That covers the case where the page loaded before the first
-           dispatch, which is what left the header under the status bar. */
-        web.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View v) {
-                syncInsets(v);
+                syncInsets();
             }
 
             public void onViewDetachedFromWindow(View v) {
             }
         });
-        web.post(new Runnable() {
+        root.post(new Runnable() {
             public void run() {
-                syncInsets(web);
+                syncInsets();
             }
         });
-        web.requestApplyInsets();
+        root.requestApplyInsets();
     }
 
-    private void syncInsets(View v) {
+    private void syncInsets() {
         try {
-            WindowInsets wi = v.getRootWindowInsets();
-            if (wi != null) applyPad(v, wi);
+            WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+            if (wi != null) {
+                applyPad(wi);
+                return;
+            }
         } catch (Throwable ignored) {
+        }
+        applyResourceFallback();
+    }
+
+    private int sysDimen(String name) {
+        try {
+            int id = getResources().getIdentifier(name, "dimen", "android");
+            return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+        } catch (Throwable t) {
+            return 0;
         }
     }
 
+    /** No window insets yet: use the platform's own bar heights so the first frames are clear. */
+    private void applyResourceFallback() {
+        lastInsetTop = 0;
+        lastInsetBottom = 0;
+        setPad(0, sysDimen("status_bar_height"), 0, sysDimen("navigation_bar_height"));
+    }
+
     /**
-     * Pad the WebView by the status bar, the navigation bar (gesture or three-button),
-     * the display cutout and the keyboard, so the page never draws under them.
+     * Pad the container by the status bar, the navigation bar (gesture or three-button),
+     * the display cutout and the keyboard. The larger of the window inset and the
+     * platform's own bar height wins: a device that reports a short inset still gets the
+     * page clear of the bar, and nothing is ever added twice.
      */
-    private void applyPad(View v, WindowInsets insets) {
+    private void applyPad(WindowInsets insets) {
         int l = 0, t = 0, r = 0, b = 0;
         if (Build.VERSION.SDK_INT >= 30) {
             android.graphics.Insets bars = insets.getInsets(
@@ -479,10 +526,108 @@ public class MainActivity extends Activity {
             r = insets.getSystemWindowInsetRight();
             b = insets.getSystemWindowInsetBottom();
         }
-        if (v.getPaddingLeft() != l || v.getPaddingTop() != t
-                || v.getPaddingRight() != r || v.getPaddingBottom() != b) {
-            v.setPadding(l, t, r, b);
+        lastInsetTop = t;
+        lastInsetBottom = b;
+
+        int statusRes = sysDimen("status_bar_height");
+        int navRes = sysDimen("navigation_bar_height");
+        int top = Math.max(t, statusRes);
+        /* a bottom inset under half the platform height is a broken reading, not a
+           gesture bar, so it gets replaced rather than trusted */
+        int bottom = b;
+        if (navRes > 0 && (bottom == 0 || bottom * 2 < navRes)) {
+            bottom = Math.max(bottom, navRes);
         }
+        setPad(l, top, r, bottom);
+    }
+
+    private void setPad(int l, int t, int r, int b) {
+        if (root == null) return;
+        if (root.getPaddingLeft() != l || root.getPaddingTop() != t
+                || root.getPaddingRight() != r || root.getPaddingBottom() != b) {
+            root.setPadding(l, t, r, b);
+        }
+        pushShellInfo();
+        pushDiag();
+    }
+
+    /**
+     * A one-line diagnostics strip the shell draws itself, so the running build and the
+     * numbers it computed can be photographed instead of guessed. Tap it to hide.
+     */
+    private void pushDiag() {
+        final WebView w = web;
+        if (w == null || root == null) return;
+        final String txt = versionName()
+                + " · pad " + root.getPaddingTop() + "/" + root.getPaddingBottom()
+                + " · ins " + lastInsetTop + "/" + lastInsetBottom
+                + " · sdk " + Build.VERSION.SDK_INT;
+        final String js =
+                "(function(){try{var id='__shell_diag',d=document.getElementById(id);" +
+                "if(!d){d=document.createElement('div');d.id=id;d.dir='ltr';" +
+                "d.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;" +
+                "background:rgba(0,0,0,.78);color:#fff;font:11px/1.6 monospace;padding:2px 6px;" +
+                "text-align:center';" +
+                "d.onclick=function(){d.style.display='none'};" +
+                "(document.body||document.documentElement).appendChild(d);}" +
+                "d.textContent=" + JSONObject.quote(txt) + ";}catch(e){}})()";
+        w.post(new Runnable() {
+            public void run() {
+                try {
+                    w.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private String versionName() {
+        try {
+            return String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * What the page can read to tell which shell it runs inside and how much padding
+     * the bars actually got: window.__shellVersion and window.__shellInfo (JSON).
+     */
+    private String shellInfoJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("versionCode", HseUpdate.myCode(this));
+            o.put("versionName", versionName());
+            o.put("sdk", Build.VERSION.SDK_INT);
+            if (web != null) {
+                o.put("padTop", root == null ? 0 : root.getPaddingTop());
+                o.put("padBottom", root == null ? 0 : root.getPaddingBottom());
+                o.put("padLeft", root == null ? 0 : root.getPaddingLeft());
+                o.put("padRight", root == null ? 0 : root.getPaddingRight());
+            }
+            o.put("insetTop", lastInsetTop);
+            o.put("insetBottom", lastInsetBottom);
+            o.put("statusBarRes", sysDimen("status_bar_height"));
+            o.put("navBarRes", sysDimen("navigation_bar_height"));
+            o.put("drawerOpen", drawerOpen);
+        } catch (Throwable ignored) {
+        }
+        return o.toString();
+    }
+
+    private void pushShellInfo() {
+        final WebView w = web;
+        if (w == null) return;
+        final String js = "window.__shellVersion=" + JSONObject.quote(versionName()) + ";"
+                + "window.__shellInfo=" + JSONObject.quote(shellInfoJson()) + ";";
+        w.post(new Runnable() {
+            public void run() {
+                try {
+                    w.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     /** Rotation, keyboard shown/hidden, or the user switching navigation mode. */
@@ -493,7 +638,7 @@ public class MainActivity extends Activity {
         web.post(new Runnable() {
             public void run() {
                 web.requestApplyInsets();
-                syncInsets(web);
+                syncInsets();
             }
         });
     }
@@ -615,7 +760,9 @@ public class MainActivity extends Activity {
                 return;
             }
             view.evaluateJavascript(SHIM, null);
-            /* The web app keeps its own update banner (hse_upd + service-worker update),
+            view.evaluateJavascript("window.__shellWrapDrawer&&window.__shellWrapDrawer()", null);
+            pushShellInfo();
+            pushDiag();            /* The web app keeps its own update banner (hse_upd + service-worker update),
                so the shell no longer injects shell/update.js: it compared the build
                bundled in the APK with the live build, so it announced an update right
                after a fresh APK was installed, and its button reloaded the page. */
@@ -1000,6 +1147,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** The page reports when its side drawer opens or closes. */
+    public class UiBridge {
+        @JavascriptInterface
+        public void drawer(boolean open) {
+            drawerOpen = open;
+        }
+
+        @JavascriptInterface
+        public String info() {
+            return shellInfoJson();
+        }
+
+        @JavascriptInterface
+        public String version() {
+            return versionName();
+        }
+    }
+
     /** The three push hooks the web app calls. Nothing else in the bridge changes. */
     public class PushBridge {
         @JavascriptInterface
@@ -1071,12 +1236,39 @@ public class MainActivity extends Activity {
     @Override
     public boolean onKeyDown(int key, KeyEvent event) {
         if (key == KeyEvent.KEYCODE_BACK) {
+            if (closeDrawerIfOpen()) return true;
             if (web != null && web.canGoBack()) {
                 web.goBack();
                 return true;
             }
         }
         return super.onKeyDown(key, event);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (closeDrawerIfOpen()) return;
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    /**
+     * Back closes the side drawer before anything else. The page's own functions are
+     * used when present; when the page has none, nothing happens and back behaves as
+     * it always did, so an older web build can never break the key.
+     */
+    private boolean closeDrawerIfOpen() {
+        if (!drawerOpen) return false;
+        drawerOpen = false;
+        if (web != null) {
+            web.evaluateJavascript(
+                    "try{if(typeof hseCloseDrawer==='function'){hseCloseDrawer();}" +
+                    "else if(typeof closeDr==='function'){closeDr();}}catch(e){}", null);
+        }
+        return true;
     }
 
     @Override
