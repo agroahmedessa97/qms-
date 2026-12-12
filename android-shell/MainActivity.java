@@ -334,6 +334,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * The web app may log in long after the page finished loading, and the session
+     * only shows up in its storage at that moment. Re-read it a few times so the
+     * poll starts by itself without waiting for the next page load.
+     */
+    private void harvestSessionSoon() {
+        final long[] delays = {3000L, 15000L, 45000L, 120000L};
+        for (final long d : delays) {
+            final WebView w = web;
+            if (w == null) return;
+            w.postDelayed(new Runnable() {
+                public void run() {
+                    if (HsePush.needsSession(MainActivity.this)) harvestSession(w);
+                }
+            }, d);
+        }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -527,6 +545,7 @@ public class MainActivity extends Activity {
             String inst = assetText("shell/installer.js");
             if (inst.length() > 0) view.evaluateJavascript(inst, null);
             harvestSession(view);
+            harvestSessionSoon();
             if (pendingUrl != null) {
                 String u = pendingUrl;
                 pendingUrl = null;
@@ -941,6 +960,7 @@ public class MainActivity extends Activity {
         super.onResume();
         HseUpdate.cleanup(this);
         HseUpdate.check(this, false);
+        if (web != null) harvestSessionSoon();
     }
 
     /* ---------------- lifecycle ---------------- */
