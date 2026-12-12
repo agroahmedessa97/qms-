@@ -301,6 +301,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Called from the web panel: asks for the notification permission and reports back. */
+    String requestPushPermission() {
+        if (HsePush.permissionGranted(this)) return "granted";
+        askNotifPermission();
+        return "asked";
+    }
+
+    private void reportPushPermission() {
+        final String st = HsePush.permissionGranted(this) ? "granted" : "denied";
+        if ("granted".equals(st)) HsePush.ensureService(this);
+        final WebView w = web;
+        if (w == null) return;
+        w.post(new Runnable() {
+            public void run() {
+                w.evaluateJavascript("window.__hsePushPerm&&window.__hsePushPerm("
+                        + JSONObject.quote(st) + ")", null);
+            }
+        });
+    }
+
     /** A notification tap carries the screen to open (#permits, #risk ...). */
     private void openPushTarget(WebView view, String target) {
         if (view == null || target == null) return;
@@ -629,6 +649,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_NOTIF) {
+            reportPushPermission();
+            return;
+        }
         if (code == REQ_MIC && micRequest != null) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
                 micRequest.grant(new String[]{"android.webkit.resource.AUDIO_CAPTURE"});
@@ -930,6 +954,24 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String lastSeq() {
             return HsePush.lastSeqStr(MainActivity.this);
+        }
+
+        /** "granted" | "asked" (the system dialog is up; the answer arrives on
+         *  window.__hsePushPerm("granted"|"denied")). */
+        @JavascriptInterface
+        public String requestPermission() {
+            return requestPushPermission();
+        }
+
+        /** True only when a notification can really arrive right now. */
+        @JavascriptInterface
+        public boolean isEnabled() {
+            return HsePush.isEnabled(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String state() {
+            return HsePush.stateJson(MainActivity.this);
         }
     }
 
