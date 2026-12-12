@@ -17,9 +17,17 @@ ONLY = [x for x in (os.environ.get("APPS_ONLY") or "").replace(" ", ",").split("
 
 APPS = [
     {"key": "hse", "pkg": "com.agroahmedessa.hse", "host": "hse-app-8jr.pages.dev",
-     "bg": "165A4A", "mic": False},
+     "bg": "165A4A", "mic": False,
+     "sb_url": "https://xruxhqjcteaifgevwasr.supabase.co",
+     "sb_key": "sb_publishable_FZOqct9wTRV29l0QlEEgQA_DnHXu4r0",
+     "rpc": "hse_notifs_poll", "session_key": "hse_sb_session",
+     "feed": "https://raw.githubusercontent.com/agroahmedessa97/hse/main/version.json"},
     {"key": "qms", "pkg": "com.agroahmedessa.qms", "host": "qms-app-6gm.pages.dev",
-     "bg": "0E4F3C", "mic": True},
+     "bg": "0E4F3C", "mic": True,
+     "sb_url": "https://dzfimacaatxmhsbznbgi.supabase.co",
+     "sb_key": "sb_publishable_Nt72qJDvee05TR6DBCJmzA_OtXKpjZb",
+     "rpc": "", "session_key": "",
+     "feed": "https://raw.githubusercontent.com/agroahmedessa97/qms-/main/version.json"},
 ]
 
 STUB = """<!doctype html>
@@ -70,6 +78,22 @@ def main():
                     .replace("__BUNDLED_BUILD__", bundled))
         write(os.path.join(src, "MainActivity.java"), java)
 
+        # the push classes: same sources for both apps, per-app endpoints
+        push = open(os.path.join(KIT, "HsePush.java"), encoding="utf-8").read()
+        push = (push.replace("__PKG__", app["pkg"])
+                    .replace("__SUPABASE_URL__", app["sb_url"])
+                    .replace("__SUPABASE_KEY__", app["sb_key"])
+                    .replace("__PUSH_RPC__", app["rpc"])
+                    .replace("__SB_SESSION_KEY__", app["session_key"]))
+        write(os.path.join(src, "HsePush.java"), push)
+        for name in ("PushService.java", "PushJob.java", "BootReceiver.java", "ApkProvider.java"):
+            text = open(os.path.join(KIT, name), encoding="utf-8").read()
+            write(os.path.join(src, name), text.replace("__PKG__", app["pkg"]))
+
+        upd = open(os.path.join(KIT, "HseUpdate.java"), encoding="utf-8").read()
+        write(os.path.join(src, "HseUpdate.java"),
+              upd.replace("__PKG__", app["pkg"]).replace("__UPDATE_FEED__", app["feed"]))
+
         man = open(os.path.join(KIT, "AndroidManifest.xml"), encoding="utf-8").read()
         man = man.replace("__PKG__", app["pkg"])
         man = man.replace("__MIC_PERMISSION__",
@@ -82,7 +106,7 @@ def main():
 
         shell_dir = os.path.join(root, "assets", "shell")
         os.makedirs(shell_dir, exist_ok=True)
-        for js in ("offline.js", "update.js"):
+        for js in ("offline.js", "update.js", "installer.js"):
             shutil.copy(os.path.join(KIT, "shell", js), os.path.join(shell_dir, js))
 
         www_out = os.path.join(root, "assets", "www")
