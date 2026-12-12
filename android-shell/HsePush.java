@@ -51,6 +51,38 @@ final class HsePush {
         return RPC.length() > 0 && SB_URL.startsWith("http");
     }
 
+    /** True when the system will actually show a notification. */
+    static boolean permissionGranted(Context c) {
+        if (Build.VERSION.SDK_INT < 33) return true;
+        try {
+            return c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Notifications can really arrive: endpoint configured, permission granted, session stored. */
+    static boolean isEnabled(Context c) {
+        return configured() && permissionGranted(c)
+                && prefs(c).getString("access", "").length() > 0;
+    }
+
+    /** What the web panel needs to decide between an enable button and "مفعّلة". */
+    static String stateJson(Context c) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("configured", configured());
+            o.put("permission", permissionGranted(c) ? "granted" : "denied");
+            o.put("session", prefs(c).getString("access", "").length() > 0);
+            o.put("enabled", isEnabled(c));
+            o.put("lastSeq", prefs(c).getLong("seq", 0L));
+            o.put("paused", prefs(c).getBoolean("paused", false));
+        } catch (Throwable ignored) {
+        }
+        return o.toString();
+    }
+
     static void createChannels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         try {
