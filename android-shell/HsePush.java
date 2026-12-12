@@ -132,6 +132,16 @@ final class HsePush {
         return String.valueOf(prefs(c).getLong("seq", 0L));
     }
 
+    /** Shown in the ongoing notification so the running build is visible without JS. */
+    static String appVersion(Context c) {
+        try {
+            return String.valueOf(c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0).versionName);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /**
      * Until the web app calls setSession, take the session it already keeps in
      * localStorage. The argument is the JSON-encoded value evaluateJavascript
