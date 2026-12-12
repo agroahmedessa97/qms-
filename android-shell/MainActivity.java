@@ -32,6 +32,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,6 +53,7 @@ public class MainActivity extends Activity {
     private static final boolean ALLOW_MIC = __ALLOW_MIC__;
     private static final int REQ_FILE = 4401;
     private static final int REQ_MIC = 4402;
+    private static final int REQ_NOTIF = 4403;
 
     private WebView web;
     private boolean needCacheClear = false;
@@ -62,6 +65,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest micRequest;
     private WebView printView;
+    private String pendingUrl;
 
     private static final String SHIM =
         "(function(){\n" +
@@ -243,6 +247,8 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
 
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        web.addJavascriptInterface(new PushBridge(), "HSEPushNative");
+        web.addJavascriptInterface(new UpdateBridge(), "HSEUpdate");
         web.setWebViewClient(new ShellClient());
         web.setWebChromeClient(new ShellChrome());
         web.setDownloadListener(new ShellDownload());
@@ -250,11 +256,89 @@ public class MainActivity extends Activity {
         applyInsets();
         needCacheClear = isNewBuild();
 
+        pendingUrl = state == null ? pushUrl(getIntent()) : null;
+        HsePush.createChannels(this);
+        PushJob.schedule(this);
+        askNotifPermission();
+        HsePush.ensureService(this);
+
+        HseUpdate.cleanup(this);
+        HseUpdate.onChange = new Runnable() {
+            public void run() {
+                final WebView w = web;
+                if (w == null) return;
+                w.post(new Runnable() {
+                    public void run() {
+                        w.evaluateJavascript(
+                                "window.__shellUpdateReady&&window.__shellUpdateReady()", null);
+                    }
+                });
+            }
+        };
+        HseUpdate.check(this, false);
+
         if (state != null) {
             web.restoreState(state);
         } else {
             web.loadUrl(START_URL);
         }
+    }
+
+    private static String pushUrl(Intent i) {
+        if (i == null) return null;
+        String u = i.getStringExtra("push_url");
+        return u == null || u.length() == 0 ? null : u;
+    }
+
+    private void askNotifPermission() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** A notification tap carries the screen to open (#permits, #risk ...). */
+    private void openPushTarget(WebView view, String target) {
+        if (view == null || target == null) return;
+        String t = target.trim();
+        if (t.startsWith("#")) t = t.substring(1);
+        if (t.length() == 0) return;
+        try {
+            view.evaluateJavascript("try{location.hash=" + JSONObject.quote(t) + "}catch(e){}", null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Before the web app calls HSEPushNative.setSession, take the session it
+     * already keeps in localStorage, so notifications work without a web change.
+     */
+    private void harvestSession(WebView view) {
+        if (!HsePush.needsSession(this)) return;
+        String key = HsePush.SESSION_KEY;
+        if (key == null || key.length() == 0) return;
+        try {
+            view.evaluateJavascript(
+                    "(function(){try{return localStorage.getItem(" + JSONObject.quote(key)
+                            + ")||''}catch(e){return ''}})()",
+                    new ValueCallback<String>() {
+                        public void onReceiveValue(String v) {
+                            HsePush.adoptSession(MainActivity.this, v);
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openPushTarget(web, pushUrl(intent));
     }
 
     /**
@@ -435,6 +519,14 @@ public class MainActivity extends Activity {
             String extra = offlineMode ? assetText("shell/offline.js")
                     : assetText("shell/update.js").replace("__BUNDLED_BUILD__", BUNDLED_BUILD);
             if (extra.length() > 0) view.evaluateJavascript(extra, null);
+            String inst = assetText("shell/installer.js");
+            if (inst.length() > 0) view.evaluateJavascript(inst, null);
+            harvestSession(view);
+            if (pendingUrl != null) {
+                String u = pendingUrl;
+                pendingUrl = null;
+                openPushTarget(view, u);
+            }
         }
     }
 
@@ -799,8 +891,51 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** The three push hooks the web app calls. Nothing else in the bridge changes. */
+    public class PushBridge {
+        @JavascriptInterface
+        public void setSession(String accessToken, String refreshToken, String companyId) {
+            HsePush.setSession(MainActivity.this, accessToken, refreshToken, companyId);
+        }
+
+        @JavascriptInterface
+        public void clearSession() {
+            HsePush.clearSession(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String lastSeq() {
+            return HsePush.lastSeqStr(MainActivity.this);
+        }
+    }
+
+    /** In-app update hooks used by the injected installer banner. */
+    public class UpdateBridge {
+        @JavascriptInterface
+        public String state() {
+            return HseUpdate.stateJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean install() {
+            return HseUpdate.install(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void check() {
+            HseUpdate.check(MainActivity.this, true);
+        }
+    }
+
     private void toast(String msg) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        HseUpdate.cleanup(this);
+        HseUpdate.check(this, false);
     }
 
     /* ---------------- lifecycle ---------------- */
