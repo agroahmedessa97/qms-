@@ -17,7 +17,7 @@ ONLY = [x for x in (os.environ.get("APPS_ONLY") or "").replace(" ", ",").split("
 
 APPS = [
     {"key": "hse", "pkg": "com.agroahmedessa.hse", "host": "hse-app-8jr.pages.dev",
-     "bg": "165A4A", "mic": False,
+     "bg": "165A4A", "mic": True,
      "sb_url": "https://xruxhqjcteaifgevwasr.supabase.co",
      "sb_key": "sb_publishable_FZOqct9wTRV29l0QlEEgQA_DnHXu4r0",
      "rpc": "hse_notifs_poll", "session_key": "hse_sb_session",
