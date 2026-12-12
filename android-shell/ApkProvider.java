@@ -10,9 +10,9 @@ import java.io.File;
 import java.io.FileNotFoundException;
 
 /**
- * Serves the downloaded update APK to Android's package installer. A plain file
- * path cannot be handed to the installer on modern Android, so this provider
- * gives it a content:// URI the shell can grant read access to.
+ * Hands files to other apps by content:// URI, which is the only way modern Android
+ * accepts them: the downloaded update APK for the installer, and a camera capture
+ * target for the camera app. Nothing else is served.
  */
 public class ApkProvider extends ContentProvider {
 
@@ -21,17 +21,39 @@ public class ApkProvider extends ContentProvider {
         return true;
     }
 
+    private File resolve(Uri uri) {
+        String seg = uri == null ? null : uri.getLastPathSegment();
+        if (seg == null || seg.length() == 0 || seg.contains("/") || seg.contains("..")) return null;
+        if ("update.apk".equals(seg)) return HseUpdate.apkFile(getContext());
+        File dir = new File(getContext().getCacheDir(), "capture");
+        if (!dir.exists()) dir.mkdirs();
+        return new File(dir, seg);
+    }
+
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (getContext() == null) throw new FileNotFoundException();
-        File f = HseUpdate.apkFile(getContext());
-        if (f == null || !f.exists()) throw new FileNotFoundException("no update file");
+        File f = resolve(uri);
+        if (f == null) throw new FileNotFoundException("unknown file");
+        if (mode != null && mode.indexOf('w') >= 0) {
+            File dir = f.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            try {
+                return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_WRITE_ONLY
+                        | ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE);
+            } catch (Throwable t) {
+                throw new FileNotFoundException("cannot write " + f.getName());
+            }
+        }
+        if (!f.exists()) throw new FileNotFoundException("missing " + f.getName());
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override
     public String getType(Uri uri) {
-        return "application/vnd.android.package-archive";
+        String seg = uri == null ? "" : String.valueOf(uri.getLastPathSegment());
+        if (seg.endsWith(".apk")) return "application/vnd.android.package-archive";
+        if (seg.endsWith(".jpg") || seg.endsWith(".jpeg")) return "image/jpeg";
+        return "application/octet-stream";
     }
 
     @Override
