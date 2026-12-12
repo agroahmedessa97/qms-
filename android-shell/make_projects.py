@@ -106,7 +106,7 @@ def main():
 
         shell_dir = os.path.join(root, "assets", "shell")
         os.makedirs(shell_dir, exist_ok=True)
-        for js in ("offline.js", "update.js", "installer.js"):
+        for js in ("offline.js", "update.js", "installer.js", "refresh.js"):
             shutil.copy(os.path.join(KIT, "shell", js), os.path.join(shell_dir, js))
 
         www_out = os.path.join(root, "assets", "www")
