@@ -40,8 +40,13 @@ echo "== aapt2 link (binary, for APK) =="
 
 echo "== javac =="
 find "$ROOT/src" "$ROOT/build/gen" -name '*.java' > "$ROOT/build/sources.txt"
-javac -encoding UTF-8 -J-Dfile.encoding=UTF-8 --release 11 -classpath "$PLAT" -d "$ROOT/build/classes" @"$ROOT/build/sources.txt" 2>&1 \
-  | grep -v 'uses unchecked\|deprecat' || true
+if ! javac -encoding UTF-8 -J-Dfile.encoding=UTF-8 --release 11 -classpath "$PLAT" \
+      -d "$ROOT/build/classes" @"$ROOT/build/sources.txt" 2> "$ROOT/build/javac.log"; then
+  grep -v 'uses unchecked\|deprecat' "$ROOT/build/javac.log" || true
+  echo "FATAL: javac failed - the sources above did not compile"
+  exit 1
+fi
+grep -v 'uses unchecked\|deprecat' "$ROOT/build/javac.log" || true
 
 echo "== d8 =="
 (cd "$ROOT/build/classes" && find . -name '*.class' > "$ROOT/build/classes.txt")
