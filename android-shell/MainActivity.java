@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 4401;
     private static final int REQ_MIC = 4402;
     private static final int REQ_NOTIF = 4403;
+    private static final int REQ_CAM = 4404;
+    private static final int REQ_CAMERA_PERM = 4405;
 
     private WebView web;
     private boolean needCacheClear = false;
@@ -65,9 +67,15 @@ public class MainActivity extends Activity {
     private String offlineJs, updateJs;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest micRequest;
+    private PermissionRequest videoRequest;
+    private Uri cameraOut;
     private WebView printView;
     private FrameLayout root;
     private int lastInsetTop, lastInsetBottom;
+    private int lastIme;
+    private int lastL, lastR, lastPadTop, lastPadBottom;
+    /* what the page itself already reserves with env(safe-area-inset-*), in px */
+    private volatile int pageEnvTop, pageEnvBottom;
     private String pendingUrl;
     private volatile boolean drawerOpen;
 
@@ -438,6 +446,17 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** Measures what env(safe-area-inset-*) resolves to inside this WebView. */
+    private static final String ENV_PROBE =
+        "(function(){try{var d=document.createElement('div');" +
+        "d.style.cssText='position:absolute;top:0;left:0;width:1px;height:1px;visibility:hidden;" +
+        "padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';" +
+        "(document.body||document.documentElement).appendChild(d);" +
+        "var cs=getComputedStyle(d);" +
+        "var t=parseFloat(cs.paddingTop)||0,b=parseFloat(cs.paddingBottom)||0;" +
+        "if(d.parentNode)d.parentNode.removeChild(d);" +
+        "if(window.HSEUI&&HSEUI.env)HSEUI.env(Math.round(t),Math.round(b));}catch(e){}})()";
+
     private static final String CLEAR_JS =
         "(async function(){try{var rs=await navigator.serviceWorker.getRegistrations();" +
         "for(var i=0;i<rs.length;i++){await rs[i].unregister();}}catch(e){}" +
@@ -511,6 +530,7 @@ public class MainActivity extends Activity {
      */
     private void applyPad(WindowInsets insets) {
         int l = 0, t = 0, r = 0, b = 0;
+        int ime = 0;
         if (Build.VERSION.SDK_INT >= 30) {
             android.graphics.Insets bars = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -518,8 +538,7 @@ public class MainActivity extends Activity {
             t = bars.top;
             r = bars.right;
             b = bars.bottom;
-            int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            if (ime > b) b = ime;
+            ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
         } else {
             l = insets.getSystemWindowInsetLeft();
             t = insets.getSystemWindowInsetTop();
@@ -528,17 +547,34 @@ public class MainActivity extends Activity {
         }
         lastInsetTop = t;
         lastInsetBottom = b;
+        lastIme = ime;
 
         int statusRes = sysDimen("status_bar_height");
         int navRes = sysDimen("navigation_bar_height");
         int top = Math.max(t, statusRes);
-        /* a bottom inset under half the platform height is a broken reading, not a
-           gesture bar, so it gets replaced rather than trusted */
         int bottom = b;
         if (navRes > 0 && (bottom == 0 || bottom * 2 < navRes)) {
             bottom = Math.max(bottom, navRes);
         }
-        setPad(l, top, r, bottom);
+        if (ime > bottom) bottom = ime;
+
+        lastL = l;
+        lastR = r;
+        lastPadTop = top;
+        lastPadBottom = bottom;
+        applyEffectivePad(l, top, r, bottom);
+    }
+
+    /**
+     * The page reserves the system bars itself when it uses env(safe-area-inset-*).
+     * Padding for the same bar here as well is the doubled gap users see, so a side
+     * the page already covers is left at zero. The keyboard stays ours: the page
+     * cannot see it.
+     */
+    private void applyEffectivePad(int l, int t, int r, int b) {
+        if (pageEnvTop > 0) t = 0;
+        if (pageEnvBottom > 0) b = lastIme > 0 ? lastIme : 0;
+        setPad(l, t, r, b);
     }
 
     private void setPad(int l, int t, int r, int b) {
@@ -548,38 +584,8 @@ public class MainActivity extends Activity {
             root.setPadding(l, t, r, b);
         }
         pushShellInfo();
-        pushDiag();
     }
 
-    /**
-     * A one-line diagnostics strip the shell draws itself, so the running build and the
-     * numbers it computed can be photographed instead of guessed. Tap it to hide.
-     */
-    private void pushDiag() {
-        final WebView w = web;
-        if (w == null || root == null) return;
-        final String txt = versionName()
-                + " · pad " + root.getPaddingTop() + "/" + root.getPaddingBottom()
-                + " · ins " + lastInsetTop + "/" + lastInsetBottom
-                + " · sdk " + Build.VERSION.SDK_INT;
-        final String js =
-                "(function(){try{var id='__shell_diag',d=document.getElementById(id);" +
-                "if(!d){d=document.createElement('div');d.id=id;d.dir='ltr';" +
-                "d.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;" +
-                "background:rgba(0,0,0,.78);color:#fff;font:11px/1.6 monospace;padding:2px 6px;" +
-                "text-align:center';" +
-                "d.onclick=function(){d.style.display='none'};" +
-                "(document.body||document.documentElement).appendChild(d);}" +
-                "d.textContent=" + JSONObject.quote(txt) + ";}catch(e){}})()";
-        w.post(new Runnable() {
-            public void run() {
-                try {
-                    w.evaluateJavascript(js, null);
-                } catch (Throwable ignored) {
-                }
-            }
-        });
-    }
 
     private String versionName() {
         try {
@@ -762,7 +768,8 @@ public class MainActivity extends Activity {
             view.evaluateJavascript(SHIM, null);
             view.evaluateJavascript("window.__shellWrapDrawer&&window.__shellWrapDrawer()", null);
             pushShellInfo();
-            pushDiag();            /* The web app keeps its own update banner (hse_upd + service-worker update),
+            view.evaluateJavascript(ENV_PROBE, null);
+            /* The web app keeps its own update banner (hse_upd + service-worker update),
                so the shell no longer injects shell/update.js: it compared the build
                bundled in the APK with the live build, so it announced an update right
                after a fresh APK was installed, and its button reloaded the page. */
@@ -806,43 +813,81 @@ public class MainActivity extends Activity {
     private class ShellChrome extends WebChromeClient {
 
         @Override
-        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
-                                         FileChooserParams params) {
+        public boolean onShowFileChooser(WebView view, final ValueCallback<Uri[]> callback,
+                                         final FileChooserParams params) {
             if (fileCallback != null) {
                 fileCallback.onReceiveValue(null);
             }
             fileCallback = callback;
-            Intent intent = params.createIntent();
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            try {
-                startActivityForResult(intent, REQ_FILE);
-                return true;
-            } catch (ActivityNotFoundException e) {
-                fileCallback = null;
-                toast("مفيش تطبيق على الجهاز يختار منه ملف");
-                return false;
+            boolean images = false;
+            String[] acc = params == null ? null : params.getAcceptTypes();
+            if (acc != null) {
+                for (String a : acc) {
+                    if (a != null && a.toLowerCase(Locale.US).contains("image")) images = true;
+                }
             }
+            if (images) {
+                /* a photo can come from the camera or from the phone, and the page cannot
+                   ask for the camera itself, so both are offered here */
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setTitle("الصورة من فين؟")
+                        .setItems(new String[]{"الكاميرا", "من ملفات الجهاز"},
+                                new android.content.DialogInterface.OnClickListener() {
+                                    public void onClick(android.content.DialogInterface d, int which) {
+                                        if (which == 0) openCamera();
+                                        else openPicker(params);
+                                    }
+                                })
+                        .setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                            public void onCancel(android.content.DialogInterface d) {
+                                if (fileCallback != null) {
+                                    fileCallback.onReceiveValue(null);
+                                    fileCallback = null;
+                                }
+                            }
+                        })
+                        .show();
+                return true;
+            }
+            return openPicker(params);
         }
-
         @Override
         public void onPermissionRequest(final PermissionRequest request) {
             runOnUiThread(new Runnable() {
                 public void run() {
-                    boolean wantsAudio = false;
+                    boolean wantsAudio = false, wantsVideo = false;
                     for (String r : request.getResources()) {
                         if ("android.webkit.resource.AUDIO_CAPTURE".equals(r)) wantsAudio = true;
+                        if ("android.webkit.resource.VIDEO_CAPTURE".equals(r)) wantsVideo = true;
                     }
-                    if (!wantsAudio || !ALLOW_MIC) {
+                    java.util.ArrayList<String> grant = new java.util.ArrayList<String>();
+                    if (wantsAudio && ALLOW_MIC) {
+                        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                == PackageManager.PERMISSION_GRANTED) {
+                            grant.add("android.webkit.resource.AUDIO_CAPTURE");
+                        } else {
+                            micRequest = request;
+                            requestPermissions(
+                                    new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                            return;
+                        }
+                    }
+                    if (wantsVideo) {
+                        if (checkSelfPermission(android.Manifest.permission.CAMERA)
+                                == PackageManager.PERMISSION_GRANTED) {
+                            grant.add("android.webkit.resource.VIDEO_CAPTURE");
+                        } else {
+                            videoRequest = request;
+                            requestPermissions(
+                                    new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
+                            return;
+                        }
+                    }
+                    if (grant.isEmpty()) {
                         request.deny();
                         return;
                     }
-                    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                            == PackageManager.PERMISSION_GRANTED) {
-                        request.grant(new String[]{"android.webkit.resource.AUDIO_CAPTURE"});
-                    } else {
-                        micRequest = request;
-                        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-                    }
+                    request.grant(grant.toArray(new String[0]));
                 }
             });
         }
@@ -852,6 +897,31 @@ public class MainActivity extends Activity {
                 android.webkit.GeolocationPermissions.Callback callback) {
             callback.invoke(origin, false, false);
         }
+
+    }
+
+    private boolean openPicker(android.webkit.WebChromeClient.FileChooserParams params) {
+        try {
+            Intent intent = params.createIntent();
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(intent, REQ_FILE);
+            return true;
+        } catch (Throwable first) {
+            try {
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.setType("*/*");
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(i, REQ_FILE);
+                return true;
+            } catch (Throwable second) {
+                if (fileCallback != null) {
+                    fileCallback.onReceiveValue(null);
+                    fileCallback = null;
+                }
+                toast("مفيش تطبيق على الجهاز يختار منه ملف");
+                return false;
+            }
+        }
     }
 
     @Override
@@ -859,6 +929,15 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(code, perms, results);
         if (code == REQ_NOTIF) {
             reportPushPermission();
+            return;
+        }
+        if (code == REQ_CAMERA_PERM && videoRequest != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                videoRequest.grant(new String[]{"android.webkit.resource.VIDEO_CAPTURE"});
+            } else {
+                videoRequest.deny();
+            }
+            videoRequest = null;
             return;
         }
         if (code == REQ_MIC && micRequest != null) {
@@ -871,9 +950,36 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override
+    private void openCamera() {
+        try {
+            File dir = new File(getCacheDir(), "capture");
+            if (!dir.exists()) dir.mkdirs();
+            File f = new File(dir, "photo-" + System.currentTimeMillis() + ".jpg");
+            cameraOut = Uri.parse("content://" + getPackageName() + ".files/" + f.getName());
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(MediaStore.EXTRA_OUTPUT, cameraOut);
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i, REQ_CAM);
+        } catch (Throwable t) {
+            cameraOut = null;
+            toast("مش قادر أفتح الكاميرا على الجهاز ده");
+            if (fileCallback != null) {
+                fileCallback.onReceiveValue(null);
+                fileCallback = null;
+            }
+        }
+    }
+
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == REQ_CAM) {
+            if (fileCallback != null) {
+                fileCallback.onReceiveValue(result == RESULT_OK && cameraOut != null
+                        ? new Uri[]{cameraOut} : null);
+                fileCallback = null;
+            }
+            return;
+        }
         if (code != REQ_FILE || fileCallback == null) return;
         Uri[] out = null;
         if (result == RESULT_OK && data != null) {
@@ -1152,6 +1258,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void drawer(boolean open) {
             drawerOpen = open;
+        }
+
+        /** The page reports how much of the bars it already reserves itself. */
+        @JavascriptInterface
+        public void env(int top, int bottom) {
+            if (top == pageEnvTop && bottom == pageEnvBottom) return;
+            pageEnvTop = top;
+            pageEnvBottom = bottom;
+            applyEffectivePad(lastL, lastPadTop, lastR, lastPadBottom);
         }
 
         @JavascriptInterface
