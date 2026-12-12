@@ -1,0 +1,833 @@
+package __PKG__;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
+import android.view.KeyEvent;
+import android.view.WindowInsets;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.content.ContentValues;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.webkit.DownloadListener;
+import java.io.File;
+import java.io.FileOutputStream;
+import android.widget.Toast;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Native Android shell for the app. The whole web app ships inside the APK
+ * (assets/www) and is served to the WebView from the app's own origin, so it
+ * opens with no network, keeps no browser UI, and its storage is the app's own.
+ */
+public class MainActivity extends Activity {
+
+    private static final String HOST = "__HOST__";
+    private static final String START_URL = "https://" + HOST + "/";
+    private static final boolean ALLOW_MIC = __ALLOW_MIC__;
+    private static final int REQ_FILE = 4401;
+    private static final int REQ_MIC = 4402;
+
+    private WebView web;
+    private boolean needCacheClear = false;
+    /* online by default: the live site answers, so a page fix reaches the app on
+       refresh. Flips to the bundled copy only when the network actually fails. */
+    private volatile boolean offlineMode = false;
+    private static final String BUNDLED_BUILD = "__BUNDLED_BUILD__";
+    private String offlineJs, updateJs;
+    private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest micRequest;
+    private WebView printView;
+
+    private static final String SHIM =
+        "(function(){\n" +
+        "  function __shellBoot(){\n" +
+        "    if(window.__shellShim) return; window.__shellShim=1;\n" +
+        "    window.__nativeShell='android';\n" +
+        "    var A=window.AndroidApp||{};\n" +
+        "    function T(m){try{A.toast(String(m))}catch(e){}}\n" +
+        "\n" +
+        "    /* ---- 1) print: the page itself ---- */\n" +
+        "    window.print=function(){try{A.printPage()}catch(e){}};\n" +
+        "\n" +
+        "    /* ---- 2) files: blob:/data: get written to the phone's Downloads ---- */\n" +
+        "    function send(u,name,mode){\n" +
+        "      if(!u) return;\n" +
+        "      if(u.indexOf('blob:')!==0&&u.indexOf('data:')!==0){ try{A.openExternal(u)}catch(e){} return; }\n" +
+        "      var nm=name||'file';\n" +
+        "      fetch(u).then(function(r){return r.blob()}).then(function(bl){\n" +
+        "        var fr=new FileReader();\n" +
+        "        fr.onload=function(){\n" +
+        "          try{\n" +
+        "            var s=String(fr.result), i=s.indexOf(','), mime=bl.type||'application/octet-stream';\n" +
+        "            var payload=s.slice(i+1);\n" +
+        "            if(!payload){T('الملف فاضي');return}\n" +
+        "            if(mode==='open') A.openBase64(nm,mime,payload); else A.saveBase64(nm,mime,payload);\n" +
+        "          }catch(e){T('مش قادر أحفظ الملف على الجهاز')}\n" +
+        "        };\n" +
+        "        fr.onerror=function(){T('مش قادر أقرأ الملف')};\n" +
+        "        fr.readAsDataURL(bl);\n" +
+        "      }).catch(function(){T('مش قادر أجهّز الملف')});\n" +
+        "    }\n" +
+        "    window.__shellSaveFile=send;\n" +
+        "\n" +
+        "    /* a real tap on a download link */\n" +
+        "    document.addEventListener('click',function(ev){\n" +
+        "      var a=null;\n" +
+        "      try{ a=ev.target&&ev.target.closest?ev.target.closest('a[download]'):null; }catch(e){}\n" +
+        "      if(!a) return;\n" +
+        "      var href=a.getAttribute('href')||'';\n" +
+        "      if(href.indexOf('blob:')!==0&&href.indexOf('data:')!==0) return;\n" +
+        "      ev.preventDefault(); ev.stopPropagation();\n" +
+        "      send(href,a.getAttribute('download')||'file','save');\n" +
+        "    },true);\n" +
+        "\n" +
+        "    /* a scripted a.click() on a detached anchor never bubbles to document */\n" +
+        "    try{\n" +
+        "      var AC=HTMLAnchorElement.prototype.click;\n" +
+        "      HTMLAnchorElement.prototype.click=function(){\n" +
+        "        var href=this.getAttribute('href')||'';\n" +
+        "        if(this.hasAttribute('download')&&(href.indexOf('blob:')===0||href.indexOf('data:')===0)){\n" +
+        "          send(href,this.getAttribute('download')||'file','save'); return;\n" +
+        "        }\n" +
+        "        return AC.apply(this,arguments);\n" +
+        "      };\n" +
+        "    }catch(e){}\n" +
+        "\n" +
+        "    /* ---- 3) popups: print windows and file viewers, handled natively ---- */\n" +
+        "    function fakeWin(){\n" +
+        "      var buf=[], printed=false;\n" +
+        "      function once(fn){ if(printed) return; printed=true; setTimeout(fn,0); }\n" +
+        "      function flush(){\n" +
+        "        var html=buf.join('');\n" +
+        "        if(!html) return;\n" +
+        "        var b=html.match(/src\\s*=\\s*[\"'](blob:[^\"']+)[\"']/i);\n" +
+        "        if(b&&b[1]){ send(b[1],'file','open'); return; }\n" +
+        "        try{ A.printHtml(html,location.href); }catch(e){ T('الطباعة مش متاحة على الجهاز ده'); }\n" +
+        "      }\n" +
+        "      return {\n" +
+        "        document:{\n" +
+        "          write:function(s){buf.push(String(s==null?'':s))},\n" +
+        "          writeln:function(s){buf.push(String(s==null?'':s)+'\\n')},\n" +
+        "          open:function(){}, close:function(){ once(flush) },\n" +
+        "          body:null, documentElement:null,\n" +
+        "          createElement:function(){return {style:{},appendChild:function(){},setAttribute:function(){}}},\n" +
+        "          addEventListener:function(){}, removeEventListener:function(){}\n" +
+        "        },\n" +
+        "        focus:function(){}, blur:function(){}, print:function(){ once(flush) }, close:function(){},\n" +
+        "        postMessage:function(){}, addEventListener:function(){}, removeEventListener:function(){},\n" +
+        "        closed:false, opener:null, location:{href:'about:blank',assign:function(){},replace:function(){}}\n" +
+        "      };\n" +
+        "    }\n" +
+        "    window.open=function(u){\n" +
+        "      if(!u||u==='about:blank'||String(u).indexOf('about:')===0) return fakeWin();\n" +
+        "      var nm='file';\n" +
+        "      try{ nm=String(u).split('?')[0].split('/').pop()||'file'; }catch(e){}\n" +
+        "      send(String(u),nm,'open');\n" +
+        "      return fakeWin();\n" +
+        "    };\n" +
+        "\n" +
+        "    /* ---- 4) the same shim inside same-origin iframes (print buttons there) ---- */\n" +
+        "    try{\n" +
+        "      document.addEventListener('load',function(ev){\n" +
+        "        var t=ev.target;\n" +
+        "        if(!t||t.tagName!=='IFRAME') return;\n" +
+        "        try{ if(!t.contentWindow.__shellShim) t.contentWindow.eval(window.__shellShimSrc); }catch(e){}\n" +
+        "      },true);\n" +
+        "    }catch(e){}\n" +
+        "\n" +
+        "    /* ---- 5) things this shell cannot do: say so instead of failing quietly ---- */\n" +
+        "    try{\n" +
+        "      if(!window.PublicKeyCredential){\n" +
+        "        var ids=/^(gwa|waOn|waYes|waNo|drWaOn|drWaOff|drLock|waBtn|bioBtn)$/;\n" +
+        "        document.addEventListener('click',function(ev){\n" +
+        "          var t=ev.target, n=0;\n" +
+        "          while(t&&n++<4){\n" +
+        "            if(t.id&&ids.test(t.id)){\n" +
+        "              ev.preventDefault(); ev.stopPropagation();\n" +
+        "              T('الدخول بالبصمة شغال في المتصفح بس. هنا سجّل دخولك بالإيميل والباسورد.');\n" +
+        "              return;\n" +
+        "            }\n" +
+        "            t=t.parentNode;\n" +
+        "          }\n" +
+        "        },true);\n" +
+        "        function hideBio(){\n" +
+        "          try{\n" +
+        "            var all=document.querySelectorAll('button,a,[role=button],input[type=button]');\n" +
+        "            for(var i=0;i<all.length;i++){\n" +
+        "              var el=all[i];\n" +
+        "              var id=(el.id||'');\n" +
+        "              var txt=(el.textContent||'')+' '+(el.getAttribute&&(el.getAttribute('aria-label')||''));\n" +
+        "              if(/bio|finger/i.test(id)||/بصمة|بصمه/.test(txt)){\n" +
+        "                if(el.style) el.style.display='none';\n" +
+        "                el.setAttribute&&el.setAttribute('data-shell-hidden','1');\n" +
+        "              }\n" +
+        "            }\n" +
+        "          }catch(e){}\n" +
+        "        }\n" +
+        "        var note=null, timer=null;\n" +
+        "        function scan(){\n" +
+        "          hideBio();\n" +
+        "          try{\n" +
+        "            var p=document.querySelector('input[type=password]');\n" +
+        "            if(!p){ if(note){note.remove();note=null} return; }\n" +
+        "            if(note&&note.isConnected&&note.parentNode) return;\n" +
+        "            note=document.createElement('div');\n" +
+        "            note.setAttribute('dir','rtl');\n" +
+        "            note.style.cssText='font-size:12px;line-height:1.7;opacity:.75;text-align:center;margin:8px 4px 0';\n" +
+        "            note.textContent='البصمة شغالة من المتصفح — افتح المنظومة من كروم.';\n" +
+        "            if(p.parentNode) p.parentNode.insertBefore(note,p.nextSibling);\n" +
+        "          }catch(e){}\n" +
+        "        }\n" +
+        "        document.addEventListener('DOMContentLoaded',scan);\n" +
+        "        try{\n" +
+        "          new MutationObserver(function(){ if(timer) return; timer=setTimeout(function(){timer=null;scan()},400); })\n" +
+        "            .observe(document.documentElement,{childList:true,subtree:true});\n" +
+        "        }catch(e){}\n" +
+        "        scan();\n" +
+        "      }\n" +
+        "    }catch(e){}\n" +
+        "  }\n" +
+        "  var src='('+__shellBoot.toString()+')();';\n" +
+        "  window.__shellShimSrc=src;\n" +
+        "  if(!window.__shellShim){ try{ (new Function(src))(); }catch(e){} }\n" +
+        "})();\n";
+
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+
+        web = new WebView(this);
+        web.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web.setBackgroundColor(0xFF__BG__);
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setSupportMultipleWindows(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setUseWideViewPort(false);
+        s.setLoadWithOverviewMode(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setTextZoom(100);
+
+        web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        web.setWebViewClient(new ShellClient());
+        web.setWebChromeClient(new ShellChrome());
+        web.setDownloadListener(new ShellDownload());
+
+        applyInsets();
+        needCacheClear = isNewBuild();
+
+        if (state != null) {
+            web.restoreState(state);
+        } else {
+            web.loadUrl(START_URL);
+        }
+    }
+
+    /**
+     * The page registers a service worker that caches its own files. Inside this
+     * shell those files come from the APK, so after an app update the worker would
+     * keep serving the previous build's copy. Wipe the worker and its caches once
+     * per new versionCode - never the app's own stored data (IndexedDB/localStorage
+     * hold the user's records and must survive an update).
+     */
+    private boolean isNewBuild() {
+        try {
+            SharedPreferences sp = getSharedPreferences("shell", MODE_PRIVATE);
+            long now = Build.VERSION.SDK_INT >= 28
+                    ? getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode()
+                    : getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+            long last = sp.getLong("versionCode", -1L);
+            if (last != now) {
+                sp.edit().putLong("versionCode", now).apply();
+                return last != -1L;   /* first ever run has nothing stale to clear */
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static final String CLEAR_JS =
+        "(async function(){try{var rs=await navigator.serviceWorker.getRegistrations();" +
+        "for(var i=0;i<rs.length;i++){await rs[i].unregister();}}catch(e){}" +
+        "try{var ks=await caches.keys();for(var j=0;j<ks.length;j++){await caches.delete(ks[j]);}}" +
+        "catch(e){}return 'cleared';})()";
+
+    /**
+     * Android 15/16 draw edge to edge whether or not the app asks for it, so the
+     * WebView would sit under the status bar, the navigation bar and the keyboard.
+     * Pad the WebView by the system bars, the display cutout and the keyboard.
+     */
+    private void applyInsets() {
+        web.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int l = 0, t = 0, r = 0, b = 0;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    l = bars.left; t = bars.top; r = bars.right; b = bars.bottom;
+                    int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                    if (ime > b) b = ime;
+                } else {
+                    l = insets.getSystemWindowInsetLeft();
+                    t = insets.getSystemWindowInsetTop();
+                    r = insets.getSystemWindowInsetRight();
+                    b = insets.getSystemWindowInsetBottom();
+                }
+                v.setPadding(l, t, r, b);
+                return insets;
+            }
+        });
+        web.requestApplyInsets();
+    }
+
+    /* ---------------- serving the bundled app ---------------- */
+
+    private static final Map<String, String> MIME = new HashMap<>();
+    static {
+        MIME.put("html", "text/html");
+        MIME.put("js", "application/javascript");
+        MIME.put("mjs", "application/javascript");
+        MIME.put("css", "text/css");
+        MIME.put("json", "application/json");
+        MIME.put("webmanifest", "application/manifest+json");
+        MIME.put("png", "image/png");
+        MIME.put("jpg", "image/jpeg");
+        MIME.put("jpeg", "image/jpeg");
+        MIME.put("webp", "image/webp");
+        MIME.put("svg", "image/svg+xml");
+        MIME.put("ico", "image/x-icon");
+        MIME.put("woff", "font/woff");
+        MIME.put("woff2", "font/woff2");
+        MIME.put("ttf", "font/ttf");
+        MIME.put("otf", "font/otf");
+        MIME.put("pdf", "application/pdf");
+        MIME.put("wasm", "application/wasm");
+        MIME.put("txt", "text/plain");
+    }
+
+    private static String ext(String path) {
+        int dot = path.lastIndexOf('.');
+        int slash = path.lastIndexOf('/');
+        if (dot < 0 || dot < slash) return "";
+        return path.substring(dot + 1).toLowerCase(Locale.US);
+    }
+
+    private static boolean looksLikeFile(String path) {
+        return ext(path).length() > 0;
+    }
+
+    private WebResourceResponse serve(InputStream in, String path) {
+        String e = ext(path);
+        String mime = MIME.get(e);
+        if (mime == null) mime = "application/octet-stream";
+        String charset = null;
+        if (mime.startsWith("text/") || mime.equals("application/javascript")
+                || mime.equals("application/json") || mime.equals("application/manifest+json")) {
+            charset = "utf-8";
+        }
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Access-Control-Allow-Origin", "*");
+        if (mime.equals("text/html")) {
+            headers.put("Cache-Control", "no-cache");
+        }
+        return new WebResourceResponse(mime, charset, 200, "OK", headers, in);
+    }
+
+    private class ShellClient extends WebViewClient {
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if (u == null) return null;
+            if (!"https".equals(u.getScheme())) return null;
+            if (!HOST.equals(u.getHost())) return null;
+            if (!offlineMode) return null;   /* online: let the real site answer */
+
+            String path = u.getPath();
+            if (path == null || path.length() == 0 || path.equals("/")) path = "/index.html";
+            String rel = path.startsWith("/") ? path.substring(1) : path;
+
+            try {
+                return serve(getAssets().open("www/" + rel), rel);
+            } catch (IOException notBundled) {
+                /* a real page/asset we did not bundle: let the network answer */
+                if (looksLikeFile(rel) && !rel.endsWith(".html")) return null;
+                try {
+                    return serve(getAssets().open("www/index.html"), "index.html");
+                } catch (IOException fatal) {
+                    return null;
+                }
+            }
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return route(request.getUrl());
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            return route(Uri.parse(url));
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request,
+                                    android.webkit.WebResourceError error) {
+            if (request != null && request.isForMainFrame() && !offlineMode) {
+                offlineMode = true;
+                view.post(new Runnable() {
+                    public void run() { view.reload(); }
+                });
+            }
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (needCacheClear) {
+                needCacheClear = false;
+                view.evaluateJavascript(CLEAR_JS, new ValueCallback<String>() {
+                    public void onReceiveValue(String v) {
+                        /* reload once so the page is built from this APK's files */
+                        view.post(new Runnable() {
+                            public void run() { view.reload(); }
+                        });
+                    }
+                });
+                return;
+            }
+            view.evaluateJavascript(SHIM, null);
+            String extra = offlineMode ? assetText("shell/offline.js")
+                    : assetText("shell/update.js").replace("__BUNDLED_BUILD__", BUNDLED_BUILD);
+            if (extra.length() > 0) view.evaluateJavascript(extra, null);
+        }
+    }
+
+    private boolean route(Uri u) {
+        if (u == null) return false;
+        String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.US);
+        if (scheme.equals("https") && HOST.equals(u.getHost())) return false;
+        if (scheme.equals("http") || scheme.equals("https") || scheme.equals("tel")
+                || scheme.equals("mailto") || scheme.equals("sms") || scheme.equals("whatsapp")
+                || scheme.equals("intent")) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, u);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (ActivityNotFoundException e) {
+                toast("مفيش تطبيق على الجهاز يفتح الرابط ده");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /* ---------------- chrome: files, mic, print ---------------- */
+
+    private class ShellChrome extends WebChromeClient {
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                         FileChooserParams params) {
+            if (fileCallback != null) {
+                fileCallback.onReceiveValue(null);
+            }
+            fileCallback = callback;
+            Intent intent = params.createIntent();
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            try {
+                startActivityForResult(intent, REQ_FILE);
+                return true;
+            } catch (ActivityNotFoundException e) {
+                fileCallback = null;
+                toast("مفيش تطبيق على الجهاز يختار منه ملف");
+                return false;
+            }
+        }
+
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    boolean wantsAudio = false;
+                    for (String r : request.getResources()) {
+                        if ("android.webkit.resource.AUDIO_CAPTURE".equals(r)) wantsAudio = true;
+                    }
+                    if (!wantsAudio || !ALLOW_MIC) {
+                        request.deny();
+                        return;
+                    }
+                    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{"android.webkit.resource.AUDIO_CAPTURE"});
+                    } else {
+                        micRequest = request;
+                        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                    }
+                }
+            });
+        }
+
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin,
+                android.webkit.GeolocationPermissions.Callback callback) {
+            callback.invoke(origin, false, false);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_MIC && micRequest != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                micRequest.grant(new String[]{"android.webkit.resource.AUDIO_CAPTURE"});
+            } else {
+                micRequest.deny();
+            }
+            micRequest = null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != REQ_FILE || fileCallback == null) return;
+        Uri[] out = null;
+        if (result == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                int n = data.getClipData().getItemCount();
+                out = new Uri[n];
+                for (int i = 0; i < n; i++) out[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data.getData() != null) {
+                out = new Uri[]{data.getData()};
+            }
+        }
+        fileCallback.onReceiveValue(out);
+        fileCallback = null;
+    }
+
+
+    /* ---------------- downloads: every file the app produces ---------------- */
+
+    private class ShellDownload implements DownloadListener {
+        public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                                    String mimeType, long contentLength) {
+            if (url == null) return;
+            if (url.startsWith("data:")) {
+                try {
+                    int comma = url.indexOf(',');
+                    if (comma < 0) throw new IOException("bad data url");
+                    String meta = url.substring(5, comma);
+                    String mime = meta.split(";")[0];
+                    if (mime == null || mime.length() == 0) mime = "application/octet-stream";
+                    byte[] data = Base64.decode(url.substring(comma + 1), Base64.DEFAULT);
+                    saveBytes(fileName(contentDisposition, "file"), mime, data, false);
+                } catch (Throwable t) {
+                    toast("مش قادر أحفظ الملف");
+                }
+                return;
+            }
+            openExternal(url);
+        }
+    }
+
+    private static String fileName(String cd, String fallback) {
+        String name = fallback == null ? "file" : fallback;
+        if (cd != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("filename\\*?=(?:UTF-8'')?\"?([^\";]+)\"?").matcher(cd);
+            if (m.find()) name = m.group(1);
+        }
+        name = name.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        if (name.length() == 0) name = "file";
+        return name;
+    }
+
+    private void decodeAndStore(String name, String mime, String b64, boolean openAfter) {
+        try {
+            if (b64 == null || b64.length() == 0) {
+                toastUi("الملف فاضي");
+                return;
+            }
+            byte[] data = Base64.decode(b64, Base64.DEFAULT);
+            saveBytes(fileName(null, name == null ? "file" : name),
+                    (mime == null || mime.length() == 0) ? "application/octet-stream" : mime,
+                    data, openAfter);
+        } catch (Throwable t) {
+            toastUi("مش قادر أحفظ الملف على الجهاز");
+        }
+    }
+
+    private void saveBytes(final String name0, final String mime0, final byte[] data,
+                           final boolean openAfter) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                String name = fileName(null, name0);
+                String mime = (mime0 == null || mime0.length() == 0)
+                        ? "application/octet-stream" : mime0;
+                try {
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                        cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                                Environment.DIRECTORY_DOWNLOADS + "/" + getString(R.string.app_name));
+                        Uri uri = getContentResolver()
+                                .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                        if (uri == null) throw new IOException("insert failed");
+                        java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                        if (os == null) throw new IOException("no stream");
+                        os.write(data);
+                        os.flush();
+                        os.close();
+                        if (openAfter) {
+                            Intent i = new Intent(Intent.ACTION_VIEW);
+                            i.setDataAndType(uri, mime);
+                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try {
+                                startActivity(i);
+                            } catch (ActivityNotFoundException e) {
+                                toast("اتحفظ في التنزيلات: " + name);
+                            }
+                        } else {
+                            toast("اتحفظ في مجلد التنزيلات: " + name);
+                        }
+                    } else {
+                        File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                        if (dir == null) throw new IOException("no storage");
+                        if (!dir.exists()) dir.mkdirs();
+                        File f = new File(dir, name);
+                        FileOutputStream fo = new FileOutputStream(f);
+                        fo.write(data);
+                        fo.flush();
+                        fo.close();
+                        toast("اتحفظ في: " + f.getAbsolutePath());
+                    }
+                } catch (Throwable t) {
+                    toast("مش قادر أحفظ الملف على الجهاز");
+                }
+            }
+        });
+    }
+
+    private void openExternal(String url) {
+        if (url == null || url.length() == 0) return;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            toastUi("مفيش تطبيق على الجهاز يفتح الرابط ده");
+        }
+    }
+
+    private void toastUi(final String msg) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                toast(msg);
+            }
+        });
+    }
+
+    /** Print a document the app built in a popup window (WebView has no popups). */
+    private void printHtml(final String html, final String base) {
+        if (html == null || html.length() == 0) return;
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    final WebView pv = new WebView(MainActivity.this);
+                    WebSettings ps = pv.getSettings();
+                    ps.setJavaScriptEnabled(false);
+                    ps.setAllowFileAccess(false);
+                    pv.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public void onPageFinished(WebView v, String url) {
+                            try {
+                                PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                                String job = getString(R.string.app_name);
+                                pm.print(job, v.createPrintDocumentAdapter(job),
+                                        new PrintAttributes.Builder().build());
+                            } catch (Throwable t) {
+                                toast("الطباعة مش متاحة على الجهاز ده");
+                            }
+                        }
+                    });
+                    printView = pv;
+                    String b = (base == null || base.length() == 0) ? "about:blank" : base;
+                    pv.loadDataWithBaseURL(b, html, "text/html", "utf-8", null);
+                } catch (Throwable t) {
+                    toast("الطباعة مش متاحة على الجهاز ده");
+                }
+            }
+        });
+    }
+
+    private String assetText(String name) {
+        if ("shell/offline.js".equals(name) && offlineJs != null) return offlineJs;
+        if ("shell/update.js".equals(name) && updateJs != null) return updateJs;
+        try {
+            InputStream in = getAssets().open(name);
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+            in.close();
+            String t = b.toString("UTF-8");
+            if ("shell/offline.js".equals(name)) offlineJs = t;
+            else if ("shell/update.js".equals(name)) updateJs = t;
+            return t;
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private void reloadOnline() {
+        offlineMode = false;
+        runOnUiThread(new Runnable() {
+            public void run() { if (web != null) web.reload(); }
+        });
+    }
+
+    private void printPage() {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                    String job = getString(R.string.app_name);
+                    pm.print(job, web.createPrintDocumentAdapter(job),
+                            new PrintAttributes.Builder().build());
+                } catch (Throwable t) {
+                    toast("الطباعة مش متاحة على الجهاز ده");
+                }
+            }
+        });
+    }
+
+    public class Bridge {
+        @JavascriptInterface
+        public void printPage() {
+            MainActivity.this.printPage();
+        }
+
+        @JavascriptInterface
+        public void share(String text) {
+            if (text == null) return;
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TEXT, text);
+            try {
+                startActivity(Intent.createChooser(i, getString(R.string.app_name)));
+            } catch (ActivityNotFoundException ignored) {
+            }
+        }
+
+
+        @JavascriptInterface
+        public void saveBase64(String name, String mime, String b64) {
+            decodeAndStore(name, mime, b64, false);
+        }
+
+        @JavascriptInterface
+        public void openBase64(String name, String mime, String b64) {
+            decodeAndStore(name, mime, b64, true);
+        }
+
+        @JavascriptInterface
+        public void toast(String msg) {
+            toastUi(msg);
+        }
+
+        @JavascriptInterface
+        public void openExternal(String url) {
+            MainActivity.this.openExternal(url);
+        }
+
+        @JavascriptInterface
+        public void printHtml(String html, String base) {
+            MainActivity.this.printHtml(html, base);
+        }
+
+        @JavascriptInterface
+        public void goOnline() {
+            reloadOnline();
+        }
+
+        @JavascriptInterface
+        public void applyUpdate() {
+            reloadOnline();
+        }
+
+        @JavascriptInterface
+        public String platform() {
+            return "android";
+        }
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    /* ---------------- lifecycle ---------------- */
+
+    @Override
+    public boolean onKeyDown(int key, KeyEvent event) {
+        if (key == KeyEvent.KEYCODE_BACK) {
+            if (web != null && web.canGoBack()) {
+                web.goBack();
+                return true;
+            }
+        }
+        return super.onKeyDown(key, event);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (web != null) web.saveState(out);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            web.setWebChromeClient(null);
+            web.destroy();
+        }
+        super.onDestroy();
+    }
+}
