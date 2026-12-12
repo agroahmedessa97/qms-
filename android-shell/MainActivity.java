@@ -230,6 +230,15 @@ public class MainActivity extends Activity {
         web.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         web.setBackgroundColor(0xFF__BG__);
+        if (Build.VERSION.SDK_INT >= 30) {
+            /* Ask the system to fit the content above the bars where that still works
+               (Android 11-14). Android 15+ ignores it and is always edge to edge, so
+               the insets padding below is what keeps the page out of the bars. */
+            try {
+                getWindow().setDecorFitsSystemWindows(true);
+            } catch (Throwable ignored) {
+            }
+        }
         setContentView(web);
 
         WebSettings s = web.getSettings();
@@ -417,24 +426,76 @@ public class MainActivity extends Activity {
         web.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                int l = 0, t = 0, r = 0, b = 0;
-                if (Build.VERSION.SDK_INT >= 30) {
-                    android.graphics.Insets bars = insets.getInsets(
-                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                    l = bars.left; t = bars.top; r = bars.right; b = bars.bottom;
-                    int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
-                    if (ime > b) b = ime;
-                } else {
-                    l = insets.getSystemWindowInsetLeft();
-                    t = insets.getSystemWindowInsetTop();
-                    r = insets.getSystemWindowInsetRight();
-                    b = insets.getSystemWindowInsetBottom();
-                }
-                v.setPadding(l, t, r, b);
+                applyPad(v, insets);
                 return insets;
             }
         });
+        /* The listener only fires once the view is attached and the window dispatches
+           insets, so also read them straight from the window on attach and after the
+           first layout. That covers the case where the page loaded before the first
+           dispatch, which is what left the header under the status bar. */
+        web.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View v) {
+                syncInsets(v);
+            }
+
+            public void onViewDetachedFromWindow(View v) {
+            }
+        });
+        web.post(new Runnable() {
+            public void run() {
+                syncInsets(web);
+            }
+        });
         web.requestApplyInsets();
+    }
+
+    private void syncInsets(View v) {
+        try {
+            WindowInsets wi = v.getRootWindowInsets();
+            if (wi != null) applyPad(v, wi);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Pad the WebView by the status bar, the navigation bar (gesture or three-button),
+     * the display cutout and the keyboard, so the page never draws under them.
+     */
+    private void applyPad(View v, WindowInsets insets) {
+        int l = 0, t = 0, r = 0, b = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            l = bars.left;
+            t = bars.top;
+            r = bars.right;
+            b = bars.bottom;
+            int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            if (ime > b) b = ime;
+        } else {
+            l = insets.getSystemWindowInsetLeft();
+            t = insets.getSystemWindowInsetTop();
+            r = insets.getSystemWindowInsetRight();
+            b = insets.getSystemWindowInsetBottom();
+        }
+        if (v.getPaddingLeft() != l || v.getPaddingTop() != t
+                || v.getPaddingRight() != r || v.getPaddingBottom() != b) {
+            v.setPadding(l, t, r, b);
+        }
+    }
+
+    /** Rotation, keyboard shown/hidden, or the user switching navigation mode. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        if (web == null) return;
+        web.post(new Runnable() {
+            public void run() {
+                web.requestApplyInsets();
+                syncInsets(web);
+            }
+        });
     }
 
     /* ---------------- serving the bundled app ---------------- */
