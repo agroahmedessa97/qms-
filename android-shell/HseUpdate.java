@@ -212,7 +212,7 @@ final class HseUpdate {
             }
         }
         try {
-            Uri u = Uri.parse("content://" + c.getPackageName() + ".apkfiles/update.apk");
+            Uri u = Uri.parse("content://" + c.getPackageName() + ".files/update.apk");
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(u, "application/vnd.android.package-archive");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
