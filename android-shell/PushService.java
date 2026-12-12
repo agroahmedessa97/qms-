@@ -44,7 +44,7 @@ public class PushService extends Service {
                 : new Notification.Builder(this);
         return b.setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle("متابعة إشعارات السلامة")
-                .setContentText("التطبيق بيتابع الإشعارات الجديدة")
+                .setContentText("بيتابع الإشعارات · " + HsePush.appVersion(this))
                 .setOngoing(true)
                 .setShowWhen(false)
                 .setContentIntent(pi)
