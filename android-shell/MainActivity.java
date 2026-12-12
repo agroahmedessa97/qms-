@@ -516,9 +516,14 @@ public class MainActivity extends Activity {
                 return;
             }
             view.evaluateJavascript(SHIM, null);
-            String extra = offlineMode ? assetText("shell/offline.js")
-                    : assetText("shell/update.js").replace("__BUNDLED_BUILD__", BUNDLED_BUILD);
-            if (extra.length() > 0) view.evaluateJavascript(extra, null);
+            /* The web app keeps its own update banner (hse_upd + service-worker update),
+               so the shell no longer injects shell/update.js: it compared the build
+               bundled in the APK with the live build, so it announced an update right
+               after a fresh APK was installed, and its button reloaded the page. */
+            if (offlineMode) {
+                String extra = assetText("shell/offline.js");
+                if (extra.length() > 0) view.evaluateJavascript(extra, null);
+            }
             String inst = assetText("shell/installer.js");
             if (inst.length() > 0) view.evaluateJavascript(inst, null);
             harvestSession(view);
